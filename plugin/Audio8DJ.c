@@ -441,9 +441,15 @@ static OSStatus ValidatePropertyAddress(AudioObjectID object, const AudioObjectP
     if (object != kObjectID_PlugIn && object != kObjectID_Device &&
         object != kObjectID_Stream_Input && object != kObjectID_Stream_Output)
         return kAudioHardwareBadObjectError;
-    if (!address || address->mElement != kAudioObjectPropertyElementMain)
-        return kAudioHardwareUnknownPropertyError;
+    if (!address) return kAudioHardwareUnknownPropertyError;
     AudioObjectPropertyScope scope = address->mScope;
+    // Per-channel names are the one property published on channel elements.
+    if (object == kObjectID_Device && address->mSelector == kAudioObjectPropertyElementName)
+        return (scope == kAudioObjectPropertyScopeInput || scope == kAudioObjectPropertyScopeOutput) &&
+               address->mElement >= 1 && address->mElement <= kChannelsPerDirection
+            ? 0 : kAudioHardwareUnknownPropertyError;
+    if (address->mElement != kAudioObjectPropertyElementMain)
+        return kAudioHardwareUnknownPropertyError;
     if (object == kObjectID_Device) {
         switch (address->mSelector) {
         case kAudioObjectPropertyOwnedObjects:
@@ -693,6 +699,20 @@ static OSStatus GetDeviceProperty(const AudioObjectPropertyAddress *inAddress, U
         memcpy(outData, ids, n * sizeof(AudioObjectID));
         *outDataSize = n * sizeof(AudioObjectID);
         return kAudioHardwareNoError;
+    }
+
+    case kAudioObjectPropertyElementName: {
+        // Named after the four stereo channels on the hardware (A-D), so
+        // DAWs and Audio MIDI Setup show "In B L" instead of "8". Constant
+        // strings: the caller releases them, which is a no-op for CFSTR.
+        static const CFStringRef in[kChannelsPerDirection] = {
+            CFSTR("In A L"), CFSTR("In A R"), CFSTR("In B L"), CFSTR("In B R"),
+            CFSTR("In C L"), CFSTR("In C R"), CFSTR("In D L"), CFSTR("In D R") };
+        static const CFStringRef out[kChannelsPerDirection] = {
+            CFSTR("Out A L"), CFSTR("Out A R"), CFSTR("Out B L"), CFSTR("Out B R"),
+            CFSTR("Out C L"), CFSTR("Out C R"), CFSTR("Out D L"), CFSTR("Out D R") };
+        UInt32 e = inAddress->mElement - 1;   // validated to 1...8
+        RETURN_VALUE(inAddress->mScope == kAudioObjectPropertyScopeInput ? in[e] : out[e], CFStringRef);
     }
 
     case kAudioDevicePropertyPreferredChannelsForStereo: {

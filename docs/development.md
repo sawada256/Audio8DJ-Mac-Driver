@@ -59,7 +59,7 @@ Measured through an out 7/8 (headphone jack) to in 7/8 loopback. fast ran 5 minu
 
 ### 詳細設定 / Fine tuning
 
-`/Users/Shared/audio8dj.conf` には次のキーも書けます（値はマイクロ秒、`set-latency.sh` で preset を切り替えても保持されます）。反映には coreaudiod の再起動が必要です。
+`/Users/Shared/audio8dj.conf` には次のキーも書けます（値はマイクロ秒、`set-latency.sh` で preset を切り替えても保持されます）。Audio 8 DJ を使うアプリがすべて止まった時点で読み直されます（coreaudiod の再起動は不要）。
 
 | キー / Key | 既定 / Default | 内容 / Meaning |
 |---|---|---|
@@ -67,6 +67,10 @@ Measured through an out 7/8 (headphone jack) to in 7/8 loopback. fast ran 5 minu
 | `out_margin_us` | 0 | 出力セーフティオフセットの余裕（lead + 1転送分に加算）/ Output slack on top of lead + one transfer |
 | `hw_latency_in_us` | 0 | アプリへ報告する入力側の機器レイテンシ（ADC等）/ Input converter/device latency reported to apps |
 | `hw_latency_out_us` | 0 | 同、出力側（DAC・機器内FIFO）/ Same, output side |
+
+| `in_nbuf` | `nbuf` と同じ | IN 転送の同時投入数（2〜8）。録音遅延は変わらず、コールバック遅延への余裕だけ増える / IN reads in flight; no capture latency cost |
+
+`in_nbuf` も同様に次の再生開始から反映されます。 / `in_nbuf` applies from the next start.
 
 `hw_latency_*` はループバック実測で決めます。キューの lead はセーフティオフセットに含まれるため、ここには入れません。状態ファイル `/tmp/a8dj-status.txt` の「録音先読み」「出力枯渇」「クロック: 最大ずれ」が余裕を詰める際の指標です。
 

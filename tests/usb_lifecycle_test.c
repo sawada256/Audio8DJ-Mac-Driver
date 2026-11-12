@@ -237,12 +237,16 @@ static void TestLossAndGaps(void)
         g.inRef[i] = (XferRef){i, 1, 0, 0, 0}; g.outRef[i] = (XferRef){i, 0, 0, 0, 0};
     }
     // A whole failed transfer: XFER_UFRAMES microframes at 44.1 kHz, with
-    // the fractional carry exact over many transfers.
+    // the fractional carry exact over many transfers. Only buffer 0 is in
+    // play here, so keep the completion from also queueing the idle ones.
+    int savedIn = gNbufIn;
+    gNbufIn = 1;
     assert(SubmitIn(0) == 1);
     for (int k = 0; k < 80; k++) {                 // each completion requeues itself
         XferComplete(&g.inRef[0], kIOReturnNotResponding, NULL);
         assert(g.inRef[0].pending);
     }
+    gNbufIn = savedIn;
     uint64_t expect = (uint64_t)(80.0 * XFER_UFRAMES * 44100.0 / 8000.0);
     assert(g.deviceFrames == expect || g.deviceFrames + 1 == expect);
     // A rearm after a 3 ms gap: IN carries it into the next completion,
@@ -268,6 +272,111 @@ static void TestLossAndGaps(void)
         g.inList[i] = g.outList[i] = NULL;
         g.inBuf[i] = g.outBuf[i] = NULL;
     }
+    g.intf = NULL;
+    ResetSession();
+}
+
+// Scripted isochronous submissions: fail every call whose start frame is
+// below isoMinFrame or above isoMaxFrame, and count calls.
+static UInt64 isoMinFrame, isoMaxFrame = UINT64_MAX, busNow;
+static int isoCalls;
+static IOReturn ScriptedIso(void *self, UInt8 pipe, void *buffer, UInt64 start, UInt32 frames,
+                            IOUSBIsocFrame *list, IOAsyncCallback1 cb, void *refcon)
+{
+    (void)self; (void)pipe; (void)buffer; (void)frames; (void)list; (void)cb; (void)refcon;
+    isoCalls++;
+    if (start > isoMaxFrame) return kIOReturnIsoTooNew;
+    return start < isoMinFrame ? kIOReturnIsoTooOld : kIOReturnSuccess;
+}
+static IOReturn FakeBusFrame(void *self, UInt64 *frame, AbsoluteTime *at)
+{
+    (void)self;
+    *frame = busNow;
+    at->hi = 0; at->lo = 0;
+    return kIOReturnSuccess;
+}
+
+// A submission that misses its frame goes out at the nearest frame the bus
+// still accepts (gap 1 ms, not the old fixed 3 ms), and a buffer that could
+// not go back at all is requeued by the next healthy completion instead of
+// waiting for the watchdog.
+static void TestResyncAndRecovery(void)
+{
+    IOUSBInterfaceInterface182 table = { .ReadIsochPipeAsync = ScriptedIso,
+                                         .WriteIsochPipeAsync = ScriptedIso,
+                                         .GetBusFrameNumber = FakeBusFrame };
+    IOUSBInterfaceInterface182 *pointer = &table;
+    g.intf = &pointer;
+    ResetSession();
+    g.running = 1;
+    g.rate = 48000;
+    int savedU = gUframes, savedN = gNbuf, savedIn = gNbufIn;
+    gUframes = 8; gNbuf = 3; gNbufIn = 3;
+    for (int i = 0; i < NBUF_MAX; i++) {
+        g.inList[i] = calloc(XFER_UFRAMES_MAX, sizeof(IOUSBIsocFrame));
+        g.outList[i] = calloc(XFER_UFRAMES_MAX, sizeof(IOUSBIsocFrame));
+        g.inBuf[i] = calloc(XFER_UFRAMES_MAX, ISO_MAXPKT);
+        g.outBuf[i] = calloc(XFER_UFRAMES_MAX, ISO_MAXPKT);
+        g.inRef[i] = (XferRef){i, 1, 0, 0, 0}; g.outRef[i] = (XferRef){i, 0, 0, 0, 0};
+    }
+    // Planned frame 1001 with the bus at 1000, but the controller wants two
+    // frames of notice: the retry lands on 1002, a 1 ms (8 microframe) gap.
+    busNow = 1000; isoMinFrame = 1002;
+    g.nextOut = 1001;
+    assert(SubmitOut(0) == 1);
+    assert(g.nextOut == 1003 && g.pendingOutGapUframes == 8 && g.resyncsOut == 1);
+    g.nextIn = 1001;
+    assert(SubmitIn(0) == 1);
+    assert(g.nextIn == 1003 && g.inRef[0].gapUframes == 8 && g.resyncsIn == 1);
+
+    // Nothing accepted: the buffer is retired and counted, never moved
+    // earlier than planned.
+    isoMinFrame = UINT64_MAX;
+    unsigned fails = g.submitFails;
+    assert(SubmitIn(1) == 0 && !g.inRef[1].pending && g.submitFails == fails + 1);
+    assert(g.nextIn == 1003);
+
+    // The next healthy completion brings the retired buffer back.
+    isoMinFrame = 0; busNow = 1001;
+    assert(!g.inRef[2].pending);
+    XferComplete(&g.inRef[0], kIOReturnSuccess, NULL);
+    assert(g.inRef[0].pending && g.inRef[1].pending && g.inRef[2].pending);
+    assert(g.nextIn == 1006);
+
+    // Same on the OUT side.
+    isoMinFrame = UINT64_MAX;
+    assert(SubmitOut(1) == 0 && !g.outRef[1].pending);
+    isoMinFrame = 0;
+    XferComplete(&g.outRef[0], kIOReturnSuccess, NULL);
+    assert(g.outRef[0].pending && g.outRef[1].pending && g.outRef[2].pending);
+
+    // Planned exactly at the bus frame: the retry goes to now+2.
+    busNow = 2000; isoMinFrame = 2002;
+    g.inRef[0].pending = 0; g.inflight--;
+    g.nextIn = 2000;
+    unsigned resyncs = g.resyncsIn;
+    assert(SubmitIn(0) == 1 && g.nextIn == 2003 && g.inRef[0].gapUframes == 16 &&
+           g.resyncsIn == resyncs + 1);
+
+    // Planned a little ahead but refused: retired, not moved earlier.
+    g.inRef[0].pending = 0; g.inflight--;
+    g.nextIn = 2010; isoMinFrame = UINT64_MAX;
+    assert(SubmitIn(0) == 0 && g.nextIn == 2010);
+    // Planned far ahead (bus counter and timeline parted): restart from the
+    // bus instead of leaving the direction dead.
+    g.nextIn = 3000; isoMinFrame = 2004; isoMaxFrame = 2100;
+    assert(SubmitIn(0) == 1 && g.nextIn == 2005 && g.inRef[0].gapUframes == 0);
+    isoMaxFrame = UINT64_MAX;
+
+    g.running = 0;
+    for (int i = 0; i < NBUF_MAX; i++) {
+        if (g.inRef[i].pending) XferComplete(&g.inRef[i], kIOReturnAborted, NULL);
+        if (g.outRef[i].pending) XferComplete(&g.outRef[i], kIOReturnAborted, NULL);
+        free(g.inList[i]); free(g.outList[i]); free(g.inBuf[i]); free(g.outBuf[i]);
+        g.inList[i] = g.outList[i] = NULL;
+        g.inBuf[i] = g.outBuf[i] = NULL;
+    }
+    gUframes = savedU; gNbuf = savedN; gNbufIn = savedIn;
     g.intf = NULL;
     ResetSession();
 }
@@ -454,10 +563,11 @@ int main(int argc, char **argv)
     TestIsoOwnership();
     TestAudioAndClock();
     TestLossAndGaps();
+    TestResyncAndRecovery();
     TestClockFilter();
     TestCaptureBeyondHave();
     TestConversion();
     TestDiagnostics();
     TestMargins();
-    puts("PASS: startup cancellation, stale/quarantined buffers, MIDI ownership, audio bounds, coherent clock, IN loss/gaps, clock filter, capture past end, conversion, diagnostics, signed margins, idle output");
+    puts("PASS: startup cancellation, stale/quarantined buffers, MIDI ownership, audio bounds, coherent clock, IN loss/gaps, graded resync and recovery, clock filter, capture past end, conversion, diagnostics, signed margins, idle output");
 }

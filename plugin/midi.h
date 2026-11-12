@@ -26,7 +26,8 @@ const char *A8DJ_MidiStatus(void);
 void A8DJ_MidiFromDevice(const uint8_t *bytes, int count);
 
 // Implemented by the USB engine: wraps bytes in a MIDI_WRITE and puts them on
-// EP 0x01. Returns 0 on success.
+// EP 0x01. Returns 0 on success, -1 if not streaming, -2 on a transient
+// failure worth retrying.
 int  A8DJ_UsbMidiSend(const uint8_t *bytes, int count);
 
 // Implemented by the USB engine: drains bytes the EP1 completion queued up.
@@ -34,5 +35,9 @@ int  A8DJ_UsbMidiSend(const uint8_t *bytes, int count);
 // touch the filesystem, so it only fills a ring and the MIDI thread writes it
 // to the FIFO. Returns the number of bytes copied.
 int  A8DJ_UsbMidiReceive(uint8_t *buf, int cap);
+
+// Implemented by the USB engine: nonzero while EP1 MIDI is live (streaming
+// with a read posted). The MIDI thread polls quickly only then.
+int  A8DJ_UsbMidiActive(void);
 
 #endif

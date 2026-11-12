@@ -277,6 +277,22 @@ int main(void)
                                    sizeof(Float64), unaligned + 1) == kAudioHardwareUnknownPropertyError);
     property.mElement = 0; property.mScope = kAudioObjectPropertyScopeInput;
     assert(!Audio8DJ_HasProperty(gDriverRef, kObjectID_Device, 0, &property));
+    // Channel names: elements 1-8 of the input and output scopes only.
+    AudioObjectPropertyAddress name = {kAudioObjectPropertyElementName, kAudioObjectPropertyScopeOutput, 8};
+    CFStringRef label = NULL;
+    assert(Audio8DJ_HasProperty(gDriverRef, kObjectID_Device, 0, &name));
+    assert(Audio8DJ_GetPropertyData(gDriverRef, kObjectID_Device, 0, &name, 0, NULL,
+                                    sizeof(label), &written, &label) == 0 && written == sizeof(label));
+    assert(CFEqual(label, CFSTR("Out D R")));
+    name.mScope = kAudioObjectPropertyScopeInput; name.mElement = 1;
+    assert(Audio8DJ_GetPropertyData(gDriverRef, kObjectID_Device, 0, &name, 0, NULL,
+                                    sizeof(label), &written, &label) == 0 && CFEqual(label, CFSTR("In A L")));
+    name.mElement = 0;
+    assert(!Audio8DJ_HasProperty(gDriverRef, kObjectID_Device, 0, &name));
+    name.mElement = 9;
+    assert(!Audio8DJ_HasProperty(gDriverRef, kObjectID_Device, 0, &name));
+    name.mElement = 1; name.mScope = kAudioObjectPropertyScopeGlobal;
+    assert(!Audio8DJ_HasProperty(gDriverRef, kObjectID_Device, 0, &name));
     // Latency config edits apply between sessions only, and tell the host.
     gNotifyQueue = dispatch_queue_create("test", DISPATCH_QUEUE_SERIAL);
     UInt32 savedRunning = gIORunningCount;
