@@ -59,7 +59,7 @@ Measured through an out 7/8 (headphone jack) to in 7/8 loopback. fast ran 5 minu
 
 ### 詳細設定 / Fine tuning
 
-`/Users/Shared/audio8dj.conf` には次のキーも書けます（値はマイクロ秒、`set-latency.sh` で preset を切り替えても保持されます）。反映には coreaudiod の再起動が必要です。
+`/Users/Shared/audio8dj.conf` には次のキーも書けます（値はマイクロ秒、`set-latency.sh` で preset を切り替えても保持されます）。Audio 8 DJ を使うアプリがすべて止まった時点で読み直されます（coreaudiod の再起動は不要）。
 
 | キー / Key | 既定 / Default | 内容 / Meaning |
 |---|---|---|
@@ -72,7 +72,7 @@ Measured through an out 7/8 (headphone jack) to in 7/8 loopback. fast ran 5 minu
 | `read_io` | 0 | 1 で開始時に機器設定（EP1 READ_IO）を読み、状態ファイルに表示 / Read device settings at start and show them in the status file |
 | `gnd_lift_vinyl`, `gnd_lift_cd`, `gnd_lift_phono` | 未設定 | 入力モード別グラウンドリフト（0/1、`read_io=1` が必要）。読んだ値と違うときだけ WRITE_IO で書く。実機未検証 / Ground lift per input mode; written only when it differs; unverified on hardware |
 
-`in_nbuf` / `read_io` / `gnd_lift_*` は次の再生開始から反映されます（coreaudiod の再起動は不要）。機器設定の配置は Linux の snd-usb-caiaq ドライバーに従います（バイト0 入力モード、バイト3 ビット0〜2 グラウンドリフト、バイト5 ビット0 ソフトロック）。
+`in_nbuf` / `read_io` / `gnd_lift_*` も同様に次の再生開始から反映されます。機器設定の配置は Linux の snd-usb-caiaq ドライバーに従います（バイト0 入力モード、バイト3 ビット0〜2 グラウンドリフト、バイト5 ビット0 ソフトロック）。
 
 `in_nbuf`, `read_io` and `gnd_lift_*` apply from the next start. The settings layout follows the Linux snd-usb-caiaq driver.
 

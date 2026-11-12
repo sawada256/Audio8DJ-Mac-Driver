@@ -834,9 +834,12 @@ int A8DJ_UsbMidiReceive(uint8_t *buf, int cap)
     return (int)avail;
 }
 
+// g.running only: midiPosted drops for a moment inside every EP1 completion,
+// exactly when bytes have just landed in the ring, and sampling it there
+// would put the MIDI thread on its long idle timeout.
 int A8DJ_UsbMidiActive(void)
 {
-    return g.running && g.midiPosted;
+    return g.running;
 }
 
 static void MidiRxPost(void)
@@ -928,6 +931,9 @@ static void SetRealtimeThread(double periodMs)
 // last attempt is the old fixed distance, so the worst case is unchanged.
 #define RESYNC_MIN_FRAMES 2
 #define RESYNC_FRAMES     4
+// A planned frame this far past now+RESYNC_FRAMES is a broken timeline, not
+// a queue that is merely full.
+#define RESYNC_FAR_FRAMES 32
 
 static UInt64 BusFrameNow(void)
 {
@@ -1099,11 +1105,25 @@ static int QueueWithResync(int isInput, int idx)
     UInt64 now = BusFrameNow();
     UInt64 planned = *next;
     IOReturn last = first;
-    for (UInt64 lead = RESYNC_MIN_FRAMES; now && lead <= RESYNC_FRAMES; lead++) {
+    int tried = 0;
+    for (UInt64 lead = RESYNC_MIN_FRAMES; now && lead <= RESYNC_FRAMES + 1; lead++) {
         UInt64 restart = now + lead;
-        // Never move a transfer earlier than planned: those frames belong to
-        // the transfer queued before it.
-        if (restart < planned) continue;
+        if (lead > RESYNC_FRAMES) {
+            // Every candidate lay before the planned frame. Slightly ahead,
+            // that is the transfer queued before this one still owning those
+            // frames: retire and let the next completion retry. Far ahead,
+            // the bus counter and our timeline have parted (seen: -1738 ms
+            // after a stall), and waiting would leave this direction dead
+            // while the other keeps inflight above zero; restart from the
+            // bus as the old code always did.
+            if (tried || planned <= now + RESYNC_FRAMES + RESYNC_FAR_FRAMES) break;
+            restart = now + RESYNC_FRAMES;
+        } else if (restart < planned) {
+            // Never move a transfer earlier than planned: those frames belong
+            // to the transfer queued before it.
+            continue;
+        }
+        tried = 1;
         last = IsochQueue(isInput, idx, restart);
         if (last != kIOReturnSuccess) continue;
         unsigned gap = GapUframes(planned, restart);
@@ -1679,9 +1699,9 @@ static void *MonitorThread(void *arg)
         struct tm tmv;
         localtime_r(&now, &tmv);
         strftime(wall, sizeof(wall), "%Y-%m-%d %H:%M:%S", &tmv);
-        fprintf(log, "=== %s 開始 %d Hz  uframes=%d nbuf=%d  lead=%u フレーム  "
+        fprintf(log, "=== %s 開始 %d Hz  uframes=%d nbuf=%d in_nbuf=%d  lead=%u フレーム  "
                      "セーフティ in=%u out=%u ===\n",
-                wall, g.rate, gUframes, gNbuf, g.leadFrames,
+                wall, g.rate, gUframes, gNbuf, gNbufIn, g.leadFrames,
                 A8DJ_UsbSafetyOffsetFrames(g.rate, 1), A8DJ_UsbSafetyOffsetFrames(g.rate, 0));
         fflush(log);
     }

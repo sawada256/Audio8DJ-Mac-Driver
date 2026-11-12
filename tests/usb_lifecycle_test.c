@@ -277,14 +277,15 @@ static void TestLossAndGaps(void)
 }
 
 // Scripted isochronous submissions: fail every call whose start frame is
-// below isoMinFrame, and count calls.
-static UInt64 isoMinFrame, busNow;
+// below isoMinFrame or above isoMaxFrame, and count calls.
+static UInt64 isoMinFrame, isoMaxFrame = UINT64_MAX, busNow;
 static int isoCalls;
 static IOReturn ScriptedIso(void *self, UInt8 pipe, void *buffer, UInt64 start, UInt32 frames,
                             IOUSBIsocFrame *list, IOAsyncCallback1 cb, void *refcon)
 {
     (void)self; (void)pipe; (void)buffer; (void)frames; (void)list; (void)cb; (void)refcon;
     isoCalls++;
+    if (start > isoMaxFrame) return kIOReturnIsoTooNew;
     return start < isoMinFrame ? kIOReturnIsoTooOld : kIOReturnSuccess;
 }
 static IOReturn FakeBusFrame(void *self, UInt64 *frame, AbsoluteTime *at)
@@ -341,6 +342,31 @@ static void TestResyncAndRecovery(void)
     XferComplete(&g.inRef[0], kIOReturnSuccess, NULL);
     assert(g.inRef[0].pending && g.inRef[1].pending && g.inRef[2].pending);
     assert(g.nextIn == 1006);
+
+    // Same on the OUT side.
+    isoMinFrame = UINT64_MAX;
+    assert(SubmitOut(1) == 0 && !g.outRef[1].pending);
+    isoMinFrame = 0;
+    XferComplete(&g.outRef[0], kIOReturnSuccess, NULL);
+    assert(g.outRef[0].pending && g.outRef[1].pending && g.outRef[2].pending);
+
+    // Planned exactly at the bus frame: the retry goes to now+2.
+    busNow = 2000; isoMinFrame = 2002;
+    g.inRef[0].pending = 0; g.inflight--;
+    g.nextIn = 2000;
+    unsigned resyncs = g.resyncsIn;
+    assert(SubmitIn(0) == 1 && g.nextIn == 2003 && g.inRef[0].gapUframes == 16 &&
+           g.resyncsIn == resyncs + 1);
+
+    // Planned a little ahead but refused: retired, not moved earlier.
+    g.inRef[0].pending = 0; g.inflight--;
+    g.nextIn = 2010; isoMinFrame = UINT64_MAX;
+    assert(SubmitIn(0) == 0 && g.nextIn == 2010);
+    // Planned far ahead (bus counter and timeline parted): restart from the
+    // bus instead of leaving the direction dead.
+    g.nextIn = 3000; isoMinFrame = 2004; isoMaxFrame = 2100;
+    assert(SubmitIn(0) == 1 && g.nextIn == 2005 && g.inRef[0].gapUframes == 0);
+    isoMaxFrame = UINT64_MAX;
 
     g.running = 0;
     for (int i = 0; i < NBUF_MAX; i++) {
