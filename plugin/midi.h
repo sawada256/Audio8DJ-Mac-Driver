@@ -35,4 +35,8 @@ int  A8DJ_UsbMidiSend(const uint8_t *bytes, int count);
 // to the FIFO. Returns the number of bytes copied.
 int  A8DJ_UsbMidiReceive(uint8_t *buf, int cap);
 
+// Implemented by the USB engine: nonzero while EP1 MIDI is live (streaming
+// with a read posted). The MIDI thread polls quickly only then.
+int  A8DJ_UsbMidiActive(void);
+
 #endif

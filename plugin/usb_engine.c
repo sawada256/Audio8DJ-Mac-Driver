@@ -834,6 +834,11 @@ int A8DJ_UsbMidiReceive(uint8_t *buf, int cap)
     return (int)avail;
 }
 
+int A8DJ_UsbMidiActive(void)
+{
+    return g.running && g.midiPosted;
+}
+
 static void MidiRxPost(void)
 {
     if (g.midiPosted || !g.running || !g.intf || !g.pipeBulkIn) return;
