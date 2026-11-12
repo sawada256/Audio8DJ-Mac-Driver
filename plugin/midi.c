@@ -6,6 +6,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
@@ -66,7 +67,15 @@ static void *MidiThread(void *arg)
         int got = A8DJ_UsbMidiReceive(rx, (int)sizeof(rx));
         if (got > 0) { A8DJ_MidiFromDevice(rx, got); busy = 1; }
 
-        if (!busy) usleep(2 * 1000);
+        // Wait for the FIFO instead of sleeping blind: host -> device bytes
+        // go out as soon as they arrive. Device -> host bytes only exist
+        // while streaming, so only then is a short timeout needed; idle,
+        // this thread used to wake 500 times a second inside coreaudiod for
+        // nothing.
+        if (!busy) {
+            struct pollfd p = { .fd = gToDevFd, .events = POLLIN };
+            if (poll(&p, 1, A8DJ_UsbMidiActive() ? 2 : 200) < 0) usleep(2 * 1000);
+        }
     }
     return NULL;
 }
