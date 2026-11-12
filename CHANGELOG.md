@@ -2,14 +2,15 @@
 
 ## [Unreleased]
 
-- resync（転送の再スケジュール）で生じる欠落を短縮。イベントログでは、失敗した投入の多くがまだバスより1フレーム先の予定だったのに、固定の「現在+4」で再投入して毎回 3 ms の穴を作っていました。現在+2 から順に試します（最悪でも従来と同じ）。
-- 再投入にも失敗して休止したバッファを、250 ms ごとのウォッチドッグを待たず次の正常な完了時に戻すようにしました。従来は 5 ms ごとの resync が最大 250 ms 続く連鎖になっていました。
-- 診断: resync と再投入失敗に IOReturn コードを記録。1秒集計に「再投入失敗」を追加。
-- MIDI スレッドを poll 待ちに変更。未使用時に coreaudiod 内で毎秒 500 回起きていたのを毎秒 5 回に減らし、ホスト→機器の MIDI は FIFO 到着と同時に送ります。
-- チャンネル名を公開（In A L 〜 In D R / Out A L 〜 Out D R）。DAW や Audio MIDI 設定で番号ではなく名前が出ます。
-- 設定キー追加（既定は従来どおり）: `in_nbuf`（IN キューの深さ。録音遅延は増えない）、`read_io=1`（機器設定の読み出しを状態ファイルに表示）、`gnd_lift_vinyl` / `gnd_lift_cd` / `gnd_lift_phono`（入力モード別のグラウンドリフト。Linux snd-usb-caiaq と同じ EP1 READ_IO / WRITE_IO を使用、実機未検証）。
-- Resync gaps shortened (retry at now+2..now+4 instead of a fixed now+4), retired transfers requeued on the next healthy completion instead of the 250 ms watchdog, IOReturn codes logged. The MIDI thread waits with poll() (5 idle wakeups/s instead of 500). Channel names are published. New opt-in keys: `in_nbuf`, `read_io`, `gnd_lift_*`.
-
+- 再生開始時の過負荷を修正。最初の IN 転送が届く前に StartIO を返していたため、CoreAudio が「開始時刻＝0フレーム」の仮の基準から外挿し、最初の実測基準と約 800 フレーム食い違って毎回の開始で過負荷・時刻の飛びが起きていました。最初の機器フレーム到着後に開始を返します（実機で開始時の過負荷 1→0 回）。
+- resync（転送の再スケジュール）で生じる欠落を短縮。失敗した投入の多くはまだバスより1フレーム先の予定（kIOReturnIsoTooOld）で、固定の「現在+4」で再投入して毎回 3 ms の穴を作っていました。現在+2 から順に試します。実機では該当ケースの欠落が 3 ms → 1 ms（最悪でも従来と同じ）。
+- 再投入にも失敗して休止したバッファを、250 ms ごとのウォッチドッグを待たず次の正常な完了時に戻すようにしました。予定がバス時刻より大きく先にずれた場合は従来どおりバス基準で再開します。
+- MIDI OUT の取りこぼしを修正。EP1 受信の再投入中（機器が MIDI を送ってきた直後）に送信が拒否され、そのまま捨てていました。最大約 40 ms 再試行します。実機ループで 200 バイトの SysEx を含め送受信が完全一致、往復 約 2.4 ms。
+- MIDI スレッドを poll 待ちに変更。未使用時に coreaudiod 内で毎秒 500 回起きていたのを毎秒 5 回に減らしました。
+- チャンネル名を公開（In A L 〜 In D R / Out A L 〜 Out D R）。
+- 診断: resync・再投入失敗に IOReturn コード、1秒集計に「再投入失敗」、状態ファイルに MIDI 送信失敗数を追加。
+- 設定キー `in_nbuf` を追加（既定は従来どおり `nbuf` と同じ）。IN キューだけを深くし、録音遅延は増えません。
+- Start-time overload fixed (StartIO now returns after the first device frame). Resync gaps shortened (now+2..now+4; measured 3 ms → 1 ms for the common case), retired transfers requeued promptly, MIDI OUT drops fixed with retries (200-byte SysEx verified on a loopback). Idle MIDI thread wakeups cut from 500/s to 5/s. Channel names published. New opt-in key `in_nbuf`.
 - MIDI IN のタイムスタンプが常に 0 だった問題を修正。Cubase でリアルタイム録音すると全ノートが録音開始位置に集まり、押したままのノートが録音停止までの長いノートになっていました。受信時刻（ホスト時刻）を付けて送ります。
 - MIDI IN timestamps were always 0, so Cubase placed every recorded note at the start of the take (held notes became long notes up to the stop). Packets now carry the host time they were received.
 - 出力レイテンシの報告で USB キューの lead を二重に数えていた問題を修正。機器側レイテンシは設定キー `hw_latency_in_us` / `hw_latency_out_us` で報告します。

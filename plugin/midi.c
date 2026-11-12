@@ -54,7 +54,14 @@ static void *MidiThread(void *arg)
             while (off < n) {
                 int chunk = (int)n - off;
                 if (chunk > 60) chunk = 60;    // only 40-byte writes are verified
-                if (A8DJ_UsbMidiSend(buf + off, chunk) != 0) gDropped++;
+                // -2 is transient (EP1 read being reposted, device busy):
+                // retry for up to ~40 ms before counting the bytes as lost.
+                int rc = A8DJ_UsbMidiSend(buf + off, chunk);
+                for (int t = 0; rc == -2 && t < 20 && gRun; t++) {
+                    usleep(2 * 1000);
+                    rc = A8DJ_UsbMidiSend(buf + off, chunk);
+                }
+                if (rc != 0) gDropped++;
                 off += chunk;
             }
             busy = 1;
