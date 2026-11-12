@@ -69,12 +69,8 @@ Measured through an out 7/8 (headphone jack) to in 7/8 loopback. fast ran 5 minu
 | `hw_latency_out_us` | 0 | 同、出力側（DAC・機器内FIFO）/ Same, output side |
 
 | `in_nbuf` | `nbuf` と同じ | IN 転送の同時投入数（2〜8）。録音遅延は変わらず、コールバック遅延への余裕だけ増える / IN reads in flight; no capture latency cost |
-| `read_io` | 0 | 1 で開始時に機器設定（EP1 READ_IO）を読み、状態ファイルに表示 / Read device settings at start and show them in the status file |
-| `gnd_lift_vinyl`, `gnd_lift_cd`, `gnd_lift_phono` | 未設定 | 入力モード別グラウンドリフト（0/1、`read_io=1` が必要）。読んだ値と違うときだけ WRITE_IO で書く。実機未検証 / Ground lift per input mode; written only when it differs; unverified on hardware |
 
-`in_nbuf` / `read_io` / `gnd_lift_*` も同様に次の再生開始から反映されます。機器設定の配置は Linux の snd-usb-caiaq ドライバーに従います（バイト0 入力モード、バイト3 ビット0〜2 グラウンドリフト、バイト5 ビット0 ソフトロック）。
-
-`in_nbuf`, `read_io` and `gnd_lift_*` apply from the next start. The settings layout follows the Linux snd-usb-caiaq driver.
+`in_nbuf` も同様に次の再生開始から反映されます。 / `in_nbuf` applies from the next start.
 
 `hw_latency_*` はループバック実測で決めます。キューの lead はセーフティオフセットに含まれるため、ここには入れません。状態ファイル `/tmp/a8dj-status.txt` の「録音先読み」「出力枯渇」「クロック: 最大ずれ」が余裕を詰める際の指標です。
 

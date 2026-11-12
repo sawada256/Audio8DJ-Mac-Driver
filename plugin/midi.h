@@ -26,7 +26,8 @@ const char *A8DJ_MidiStatus(void);
 void A8DJ_MidiFromDevice(const uint8_t *bytes, int count);
 
 // Implemented by the USB engine: wraps bytes in a MIDI_WRITE and puts them on
-// EP 0x01. Returns 0 on success.
+// EP 0x01. Returns 0 on success, -1 if not streaming, -2 on a transient
+// failure worth retrying.
 int  A8DJ_UsbMidiSend(const uint8_t *bytes, int count);
 
 // Implemented by the USB engine: drains bytes the EP1 completion queued up.

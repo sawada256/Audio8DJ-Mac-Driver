@@ -52,8 +52,6 @@
 #define EP_ISO_OUT      0x06
 
 #define EP1_CMD_GET_DEVICE_INFO  1
-#define EP1_CMD_READ_IO          4
-#define EP1_CMD_WRITE_IO         5
 #define EP1_CMD_MIDI_READ        6
 #define EP1_CMD_MIDI_WRITE       7
 #define EP1_CMD_AUDIO_PARAMS     9
@@ -116,6 +114,7 @@ static struct {
     CFRunLoopRef  runLoop;
     _Atomic int   running;
     _Atomic int   started;      // set once the thread has finished setting up
+    _Atomic int   startPending; // streaming, but no device frame has arrived yet
     int           cancelStart; // protected by startMutex
     int           startResult;
     pthread_mutex_t startMutex;
@@ -134,6 +133,8 @@ static struct {
     uint8_t         midiRing[4096];
     _Atomic unsigned midiHead, midiTail;
     _Atomic unsigned midiLost;
+    _Atomic unsigned midiSendFails;              // MIDI_WRITE attempts that failed
+    _Atomic int      midiSendLastErr;            // their last IOReturn / reason
 
     int           buffersQuarantined; // undrained DMA buffers must never be reused
     int           inited;       // one-time setup done
@@ -234,14 +235,6 @@ static struct {
     _Atomic unsigned evHead;
     unsigned evTail;
 
-    // Device settings read with EP1 READ_IO (opt-in, see LoadConfig). The
-    // layout follows the Linux snd-usb-caiaq driver: byte 0 input mode,
-    // byte 3 bits 0-2 ground lift (timecode vinyl / timecode CD-line /
-    // phono), byte 5 bit 0 software lock.
-    uint8_t  ioState[8];
-    int      ioStateLen;                         // 0: not read
-    int      ioWritten;                          // WRITE_IO sent this session
-
     char status[64];
 } g;
 
@@ -337,8 +330,6 @@ static int gOutMarginUs    = 0;
 static int gHwLatencyInUs  = 0;
 static int gHwLatencyOutUs = 0;
 static int gInNbufKey  = -1;   // in_nbuf from the file, -1 if absent
-static int gReadIo     = 0;
-static int gGndLift[3] = { -1, -1, -1 };   // vinyl, cd/line, phono; -1 = leave
 
 static uint32_t UsToFrames(int us, double inRate)
 {
@@ -391,14 +382,7 @@ static void FormatMargin(char *buf, size_t cap, long v)
 // The device name is cached by CoreAudio, so it cannot report live state.
 static void PublishStatus(void)
 {
-    char secIn[24], secOut[24], io[160];
-    if (g.ioStateLen >= 6)
-        snprintf(io, sizeof(io),
-                 "機器設定 (READ_IO): 入力モード=%u  GNDリフト vinyl=%d cd=%d phono=%d  ソフトロック=%d%s",
-                 g.ioState[0], g.ioState[3] & 1, (g.ioState[3] >> 1) & 1, (g.ioState[3] >> 2) & 1,
-                 g.ioState[5] & 1, g.ioWritten ? "  (今回書き込み)" : "");
-    else
-        snprintf(io, sizeof(io), "機器設定: %s", gReadIo ? "読み出し失敗" : "未読み出し (read_io=1 で有効)");
+    char secIn[24], secOut[24];
     FormatMargin(secIn, sizeof(secIn), gSecInMargin);
     FormatMargin(secOut, sizeof(secOut), gSecOutMargin);
     pthread_mutex_lock(&gStatusFileMutex);
@@ -424,8 +408,8 @@ static void PublishStatus(void)
             "直近1秒: クロック最大ずれ=%ld µs  完了遅延最大=%d ms  録音余裕最小=%s  出力余裕最小=%s\n"
             "イベントログ: " A8DJ_EVENT_LOG "\n"
             "MIDI in=%u バイト out=%u バイト  EP1受信=%u パケット(ACK %u) 読み出し%s 取りこぼし%u\n"
-            "MIDI ポート: %s\n"
-            "%s\n",
+            "MIDI 送信失敗=%u 回 (最後 0x%08x、再試行あり)\n"
+            "MIDI ポート: %s\n",
             A8DJ_UsbStatus(), g.rate,
             (unsigned long long)g.deviceFrames,
             (unsigned long long)g.outFrames,
@@ -443,7 +427,7 @@ static void PublishStatus(void)
             (long)gSecClockErrUs, (int)gSecCbLateMs, secIn, secOut,
             g.midiIn, g.midiOut,
             g.midiPkts, g.midiAcks, g.midiPosted ? "あり" : "なし", g.midiLost,
-            A8DJ_MidiStatus(), io);
+            g.midiSendFails, (unsigned)g.midiSendLastErr, A8DJ_MidiStatus());
     fclose(f);
     pthread_mutex_unlock(&gStatusFileMutex);
 }
@@ -669,44 +653,6 @@ static int Ep1Cmd(uint8_t cmd, const uint8_t *payload, int len,
     return -1;
 }
 
-// Optional device-settings exchange (read_io / gnd_lift_* in the config).
-// One attempt with a short timeout, so a device that does not answer costs
-// StartIO at most ~0.1 s instead of the three 0.8 s retries Ep1Cmd allows.
-static void ReadWriteDeviceSettings(void)
-{
-    g.ioStateLen = 0;
-    g.ioWritten = 0;
-    if (!gReadIo) return;
-    uint8_t reply[512];
-    Ep1Drain();
-    if (Ep1Send(EP1_CMD_READ_IO, NULL, 0) != 0) return;
-    UInt32 got = sizeof(reply);
-    if ((*g.intf)->ReadPipeTO(g.intf, g.pipeBulkIn, reply, &got, 50, 100) != KERN_SUCCESS ||
-        got < 1 + 6 || reply[0] != EP1_CMD_READ_IO)
-        return;
-    int n = (int)got - 1;
-    if (n > (int)sizeof(g.ioState)) n = (int)sizeof(g.ioState);
-    memcpy(g.ioState, reply + 1, (size_t)n);
-    g.ioStateLen = n;
-
-    uint8_t want = g.ioState[3];
-    for (int b = 0; b < 3; b++) {
-        if (gGndLift[b] < 0) continue;
-        if (gGndLift[b]) want |= (uint8_t)(1u << b);
-        else             want &= (uint8_t)~(1u << b);
-    }
-    if (want == g.ioState[3]) return;
-    uint8_t state[6];
-    memcpy(state, g.ioState, sizeof(state));
-    state[3] = want;
-    // The device sends no reply to WRITE_IO; the drain in front of the next
-    // command takes care of anything it does push.
-    if (Ep1Send(EP1_CMD_WRITE_IO, state, (int)sizeof(state)) == 0) {
-        g.ioState[3] = want;
-        g.ioWritten = 1;
-    }
-}
-
 static int RateCode(int rate)
 {
     // The packet builder has a fixed-size stack array; refuse anything it
@@ -878,9 +824,19 @@ int A8DJ_UsbMidiSend(const uint8_t *bytes, int count)
     // Test readiness under the same mutex Stop uses to retire the interface.
     // A pre-lock check allowed a blocked sender to dereference a freed g.intf.
     pthread_mutex_lock(&g.ep1Mutex);
-    if (!g.running || !g.intf || !g.pipeBulkOut || !g.midiPosted) {
+    if (!g.running || !g.intf || !g.pipeBulkOut) {
         pthread_mutex_unlock(&g.ep1Mutex);
         return -1;
+    }
+    // The EP1 IN read is reposted from inside its own completion, so it is
+    // briefly absent after every packet the device sends -- a busy MIDI IN
+    // stream (or a loopback echo) hits that window. Not fatal: the caller
+    // retries.
+    if (!g.midiPosted) {
+        pthread_mutex_unlock(&g.ep1Mutex);
+        g.midiSendFails++;
+        g.midiSendLastErr = -2;
+        return -2;
     }
 
     uint8_t buf[256];
@@ -892,13 +848,16 @@ int A8DJ_UsbMidiSend(const uint8_t *bytes, int count)
     IOReturn r = (*g.intf)->WritePipeTO(g.intf, g.pipeBulkOut, buf,
                                         (UInt32)(3 + count), 200, 500);
     pthread_mutex_unlock(&g.ep1Mutex);
-    if (r == kIOReturnSuccess) g.midiOut += (unsigned)count;
-    return (r == kIOReturnSuccess) ? 0 : -1;
+    if (r == kIOReturnSuccess) { g.midiOut += (unsigned)count; return 0; }
+    g.midiSendFails++;
+    g.midiSendLastErr = (int)r;
+    return -2;
 }
 
 #pragma mark - Isochronous transfer chain
 
 static void XferComplete(void *refcon, IOReturn result, void *arg0);
+static void SignalStart(int result);
 
 // Isochronous callbacks have to be serviced within the queue's slack, or the
 // frame number the next transfer asked for has already gone by
@@ -1407,6 +1366,15 @@ static void XferComplete(void *refcon, IOReturn result, void *arg0)
         // transfer's last bus frame.
         uint64_t host = ClockObserve(pos, BusFrameHostTime(ref->busFrame + (UInt64)XFER_FRAMES));
         PublishClock(pos, host, 0);
+        // StartIO returns only now, with a clock anchored on real device
+        // frames. Returning before this left CoreAudio extrapolating from
+        // (0 frames, session start) for the ~16 ms until the first IN
+        // transfer landed; the first real anchor then disagreed by ~800
+        // frames and every start began with an overload and a time jump.
+        if (g.startPending && pos > 0) {
+            g.startPending = 0;
+            SignalStart(0);
+        }
     }
 
     if (g.running) {
@@ -1526,7 +1494,6 @@ static int OpenAndConfigure(void)
     uint8_t reply[512];
     UInt32  got = 0;
     Ep1Cmd(EP1_CMD_GET_DEVICE_INFO, NULL, 0, reply, sizeof(reply), &got);
-    ReadWriteDeviceSettings();
 
     int rc = RateCode(g.rate);
     if (rc < 0) { SetStatus("bad-rate"); return -1; }
@@ -1553,6 +1520,11 @@ static int OpenAndConfigure(void)
 static void WatchdogFired(CFRunLoopTimerRef timer, void *info)
 {
     (void)timer; (void)info;
+    // No device frame within 250 ms: release StartIO anyway, as before.
+    if (g.startPending) {
+        g.startPending = 0;
+        SignalStart(g.running ? 0 : -1);
+    }
     if (!g.running && g.inflight == 0 && !g.midiPosted) {
         CFRunLoopStop(CFRunLoopGetCurrent());
         return;
@@ -1802,10 +1774,13 @@ static void *StreamThread(void *arg)
         SetStatus("initial-transfer-failed");
     } else SetStatus("streaming");
     if (g.running && pthread_create(&g.monThread, NULL, MonitorThread, NULL) == 0) g.monValid = 1;
-    SignalStart(g.running ? 0 : -1);
+    // Success is signalled from the first IN completion (or the watchdog).
+    if (g.running) g.startPending = 1;
+    else SignalStart(-1);
 
     SetRealtimeThread((double)XFER_UFRAMES / 8.0);
     CFRunLoopRun();
+    if (g.startPending) { g.startPending = 0; SignalStart(-1); }
     if (atomic_exchange(&g.running, 0)) SetStatus("usb-loop-ended");
 
     if (watchdog) {
@@ -1858,11 +1833,6 @@ static void *PrepThread(void *arg)
 //   in_nbuf=2..8           IN reads in flight (default: nbuf). Capture latency
 //                          does not depend on it; a deeper IN queue only gives
 //                          late callbacks more room before the clock resyncs
-//   read_io=1              read the device settings (EP1 READ_IO) at start and
-//                          show them in the status file
-//   gnd_lift_vinyl=0|1     ground lift per input mode (needs read_io; written
-//   gnd_lift_cd=0|1        with EP1 WRITE_IO only if a value differs from what
-//   gnd_lift_phono=0|1     the device reported). Unset keys are left alone
 //   in_margin_us=N         input slack beyond one transfer (default: one transfer)
 //   out_margin_us=N        output slack beyond lead + one transfer (default 0)
 //   hw_latency_in_us=N     converter/device latency reported to apps (default 0)
@@ -1947,10 +1917,6 @@ static void ApplyKey(const char *line)
     else if (sscanf(line, " hw_latency_in_us = %d", &v) == 1)  gHwLatencyInUs = ClampUs(v);
     else if (sscanf(line, " hw_latency_out_us = %d", &v) == 1) gHwLatencyOutUs = ClampUs(v);
     else if (sscanf(line, " in_nbuf = %d", &v) == 1 && v >= 2 && v <= NBUF_MAX) gInNbufKey = v;
-    else if (sscanf(line, " read_io = %d", &v) == 1)           gReadIo = v != 0;
-    else if (sscanf(line, " gnd_lift_vinyl = %d", &v) == 1)    gGndLift[0] = v != 0;
-    else if (sscanf(line, " gnd_lift_cd = %d", &v) == 1)       gGndLift[1] = v != 0;
-    else if (sscanf(line, " gnd_lift_phono = %d", &v) == 1)    gGndLift[2] = v != 0;
 }
 
 static void LoadConfig(void)
@@ -1958,8 +1924,7 @@ static void LoadConfig(void)
     gUframes = 16; gNbuf = 4; gNbufIn = 4;
     gInMarginUs = -1; gOutMarginUs = 0;
     gHwLatencyInUs = gHwLatencyOutUs = 0;
-    gInNbufKey = -1; gReadIo = 0;
-    gGndLift[0] = gGndLift[1] = gGndLift[2] = -1;
+    gInNbufKey = -1;
     gConfigStamp = CurrentConfigStamp();
     if (gConfigStamp.which < 0) return;
     FILE *f = fopen(kConfigPaths[gConfigStamp.which], "r");
@@ -1994,8 +1959,8 @@ int A8DJ_UsbReloadConfig(void)
     int u = gUframes, n = gNbuf, im = gInMarginUs, om = gOutMarginUs;
     int hi = gHwLatencyInUs, ho = gHwLatencyOutUs;
     LoadConfig();
-    // in_nbuf / read_io / gnd_lift take effect at the next start and change
-    // nothing CoreAudio is told, so they do not count as a change here.
+    // in_nbuf takes effect at the next start and changes nothing CoreAudio
+    // is told, so it does not count as a change here.
     return u != gUframes || n != gNbuf || im != gInMarginUs || om != gOutMarginUs ||
            hi != gHwLatencyInUs || ho != gHwLatencyOutUs;
 }
@@ -2054,6 +2019,7 @@ static void ResetSession(void)
     g.runLoop        = NULL;
     g.inflight       = 0;
     g.started        = 0;
+    g.startPending   = 0;
     g.startResult    = 0;
     g.cancelStart    = 0;
     g.running        = 0;
@@ -2200,7 +2166,7 @@ void A8DJ_UsbStop(void)
 
 int A8DJ_UsbGetClock(uint64_t *outFrames, uint64_t *outHostTime, uint64_t *outSeed)
 {
-    if (!g.running) return 0;
+    if (!g.running || g.startPending) return 0;
     for (int attempt = 0; attempt < 8; attempt++) {
         uint64_t sequence = atomic_load(&g.clockSequence);
         if (sequence & 1) continue;
