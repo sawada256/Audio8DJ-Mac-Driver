@@ -67,14 +67,17 @@
 //
 // Queue depth is configurable through LoadConfig; see docs/development.md.
 #define XFER_UFRAMES_MAX 32
-#define NBUF_MAX          4
+#define NBUF_MAX          8            // buffers allocated per direction
+#define NBUF_OUT_MAX      4            // OUT depth is the output lead; keep it short
 
 static int gUframes = 16;              // microframes per transfer
-static int gNbuf    = 4;               // transfers in flight per direction
+static int gNbuf    = 4;               // OUT transfers in flight
+static int gNbufIn  = 4;               // IN transfers in flight (in_nbuf; default = nbuf)
 
 #define XFER_UFRAMES    gUframes
 #define XFER_FRAMES     (gUframes / 8)
 #define NBUF            gNbuf
+#define NBUF_IN         gNbufIn
 
 // Most sample frames that can land in one microframe, at the highest rate the
 // device offers (96 kHz -> 12, plus one for the fractional carry, plus one for
@@ -111,6 +114,7 @@ static struct {
     CFRunLoopRef  runLoop;
     _Atomic int   running;
     _Atomic int   started;      // set once the thread has finished setting up
+    _Atomic int   startPending; // streaming, but no device frame has arrived yet
     int           cancelStart; // protected by startMutex
     int           startResult;
     pthread_mutex_t startMutex;
@@ -129,6 +133,8 @@ static struct {
     uint8_t         midiRing[4096];
     _Atomic unsigned midiHead, midiTail;
     _Atomic unsigned midiLost;
+    _Atomic unsigned midiSendFails;              // MIDI_WRITE attempts that failed
+    _Atomic int      midiSendLastErr;            // their last IOReturn / reason
 
     int           buffersQuarantined; // undrained DMA buffers must never be reused
     int           inited;       // one-time setup done
@@ -224,7 +230,7 @@ static struct {
     // thread (single consumer). Overwrites when full; the consumer notices.
     struct {
         uint64_t host;
-        int      kind, a, b;
+        int      kind, a, b, c;
     } events[64];
     _Atomic unsigned evHead;
     unsigned evTail;
@@ -233,11 +239,11 @@ static struct {
 } g;
 
 enum { EV_RESYNC_IN = 1, EV_RESYNC_OUT, EV_REARM, EV_CLOCK_RESET, EV_CLOCK_SPIKE,
-       EV_OUT_IDLE, EV_OUT_RESUME };
+       EV_OUT_IDLE, EV_OUT_RESUME, EV_SUBMIT_FAIL };
 #define EVENT_RING 64u
 
 // Streaming thread only. No locks, no IO.
-static void PushEvent(int kind, int a, int b, uint64_t host)
+static void PushEventCode(int kind, int a, int b, int c, uint64_t host)
 {
     unsigned head = atomic_load_explicit(&g.evHead, memory_order_relaxed);
     unsigned i = head % EVENT_RING;
@@ -245,7 +251,13 @@ static void PushEvent(int kind, int a, int b, uint64_t host)
     g.events[i].kind = kind;
     g.events[i].a = a;
     g.events[i].b = b;
+    g.events[i].c = c;
     atomic_store_explicit(&g.evHead, head + 1, memory_order_release);
+}
+
+static void PushEvent(int kind, int a, int b, uint64_t host)
+{
+    PushEventCode(kind, a, b, 0, host);
 }
 
 static inline void AtomicMaxLong(_Atomic long *v, long x)
@@ -317,6 +329,7 @@ static int gInMarginUs     = -1;   // -1: one transfer
 static int gOutMarginUs    = 0;
 static int gHwLatencyInUs  = 0;
 static int gHwLatencyOutUs = 0;
+static int gInNbufKey  = -1;   // in_nbuf from the file, -1 if absent
 
 static uint32_t UsToFrames(int us, double inRate)
 {
@@ -395,6 +408,7 @@ static void PublishStatus(void)
             "直近1秒: クロック最大ずれ=%ld µs  完了遅延最大=%d ms  録音余裕最小=%s  出力余裕最小=%s\n"
             "イベントログ: " A8DJ_EVENT_LOG "\n"
             "MIDI in=%u バイト out=%u バイト  EP1受信=%u パケット(ACK %u) 読み出し%s 取りこぼし%u\n"
+            "MIDI 送信失敗=%u 回 (最後 0x%08x、再試行あり)\n"
             "MIDI ポート: %s\n",
             A8DJ_UsbStatus(), g.rate,
             (unsigned long long)g.deviceFrames,
@@ -413,7 +427,7 @@ static void PublishStatus(void)
             (long)gSecClockErrUs, (int)gSecCbLateMs, secIn, secOut,
             g.midiIn, g.midiOut,
             g.midiPkts, g.midiAcks, g.midiPosted ? "あり" : "なし", g.midiLost,
-            A8DJ_MidiStatus());
+            g.midiSendFails, (unsigned)g.midiSendLastErr, A8DJ_MidiStatus());
     fclose(f);
     pthread_mutex_unlock(&gStatusFileMutex);
 }
@@ -766,6 +780,14 @@ int A8DJ_UsbMidiReceive(uint8_t *buf, int cap)
     return (int)avail;
 }
 
+// g.running only: midiPosted drops for a moment inside every EP1 completion,
+// exactly when bytes have just landed in the ring, and sampling it there
+// would put the MIDI thread on its long idle timeout.
+int A8DJ_UsbMidiActive(void)
+{
+    return g.running;
+}
+
 static void MidiRxPost(void)
 {
     if (g.midiPosted || !g.running || !g.intf || !g.pipeBulkIn) return;
@@ -802,9 +824,19 @@ int A8DJ_UsbMidiSend(const uint8_t *bytes, int count)
     // Test readiness under the same mutex Stop uses to retire the interface.
     // A pre-lock check allowed a blocked sender to dereference a freed g.intf.
     pthread_mutex_lock(&g.ep1Mutex);
-    if (!g.running || !g.intf || !g.pipeBulkOut || !g.midiPosted) {
+    if (!g.running || !g.intf || !g.pipeBulkOut) {
         pthread_mutex_unlock(&g.ep1Mutex);
         return -1;
+    }
+    // The EP1 IN read is reposted from inside its own completion, so it is
+    // briefly absent after every packet the device sends -- a busy MIDI IN
+    // stream (or a loopback echo) hits that window. Not fatal: the caller
+    // retries.
+    if (!g.midiPosted) {
+        pthread_mutex_unlock(&g.ep1Mutex);
+        g.midiSendFails++;
+        g.midiSendLastErr = -2;
+        return -2;
     }
 
     uint8_t buf[256];
@@ -816,13 +848,16 @@ int A8DJ_UsbMidiSend(const uint8_t *bytes, int count)
     IOReturn r = (*g.intf)->WritePipeTO(g.intf, g.pipeBulkOut, buf,
                                         (UInt32)(3 + count), 200, 500);
     pthread_mutex_unlock(&g.ep1Mutex);
-    if (r == kIOReturnSuccess) g.midiOut += (unsigned)count;
-    return (r == kIOReturnSuccess) ? 0 : -1;
+    if (r == kIOReturnSuccess) { g.midiOut += (unsigned)count; return 0; }
+    g.midiSendFails++;
+    g.midiSendLastErr = (int)r;
+    return -2;
 }
 
 #pragma mark - Isochronous transfer chain
 
 static void XferComplete(void *refcon, IOReturn result, void *arg0);
+static void SignalStart(int result);
 
 // Isochronous callbacks have to be serviced within the queue's slack, or the
 // frame number the next transfer asked for has already gone by
@@ -848,8 +883,16 @@ static void SetRealtimeThread(double periodMs)
 
 // How far ahead of the current bus frame a resynchronised transfer is placed.
 // This is the size of the gap the device sees when a callback runs late, so
-// keep it small -- but far enough ahead that the retry cannot miss as well.
-#define RESYNC_FRAMES 4
+// keep it small. Measured in the event log: most failed submissions asked for
+// a frame that was still one frame *ahead* of the bus (the controller wants
+// isochronous work queued a little in advance), and a fixed now+4 turned each
+// of them into a 3 ms hole. Try the nearest frame first and back off; the
+// last attempt is the old fixed distance, so the worst case is unchanged.
+#define RESYNC_MIN_FRAMES 2
+#define RESYNC_FRAMES     4
+// A planned frame this far past now+RESYNC_FRAMES is a broken timeline, not
+// a queue that is merely full.
+#define RESYNC_FAR_FRAMES 32
 
 static UInt64 BusFrameNow(void)
 {
@@ -860,11 +903,18 @@ static UInt64 BusFrameNow(void)
     return f;
 }
 
+// Called several times per completion on the streaming thread; the timebase
+// never changes, so compute it once. A racing first call stores the same value.
 static double TicksPerSecond(void)
 {
+    static _Atomic double cached;
+    double v = atomic_load_explicit(&cached, memory_order_relaxed);
+    if (v > 0) return v;
     mach_timebase_info_data_t tb;
     mach_timebase_info(&tb);
-    return 1.0e9 * (double)tb.denom / (double)tb.numer;
+    v = 1.0e9 * (double)tb.denom / (double)tb.numer;
+    atomic_store_explicit(&cached, v, memory_order_relaxed);
+    return v;
 }
 
 // Host time at which bus frame `frame` began. The bus frame counter runs off
@@ -987,6 +1037,69 @@ static void SkipOutUframes(unsigned uframes)
 // gone the stream was silently dead -- output went quiet and the capture ring
 // stopped being refilled, so input read the same stale contents round and
 // round. The old 32 ms queue hid this; a 6 ms one does not.
+static IOReturn IsochQueue(int isInput, int idx, UInt64 frame)
+{
+    if (isInput)
+        return (*g.intf)->ReadIsochPipeAsync(g.intf, g.pipeIsoIn, g.inBuf[idx], frame,
+                                             XFER_UFRAMES, g.inList[idx],
+                                             XferComplete, &g.inRef[idx]);
+    return (*g.intf)->WriteIsochPipeAsync(g.intf, g.pipeIsoOut, g.outBuf[idx], frame,
+                                          XFER_UFRAMES, g.outList[idx],
+                                          XferComplete, &g.outRef[idx]);
+}
+
+// Queues buffer idx at the direction's planned frame, or at the nearest bus
+// frame that still accepts it. Returns 1 once queued; *next then holds the
+// frame used, and the skipped microframes are added to the pending gap.
+//
+// Events: a = how far the bus had already passed the planned frame (ms,
+// negative when it had not reached it yet), b = the gap the device sees in
+// microframes, c = the IOReturn of the first, failed attempt.
+static int QueueWithResync(int isInput, int idx)
+{
+    UInt64 *next = isInput ? &g.nextIn : &g.nextOut;
+    IOReturn first = IsochQueue(isInput, idx, *next);
+    if (first == kIOReturnSuccess) return 1;
+
+    UInt64 now = BusFrameNow();
+    UInt64 planned = *next;
+    IOReturn last = first;
+    int tried = 0;
+    for (UInt64 lead = RESYNC_MIN_FRAMES; now && lead <= RESYNC_FRAMES + 1; lead++) {
+        UInt64 restart = now + lead;
+        if (lead > RESYNC_FRAMES) {
+            // Every candidate lay before the planned frame. Slightly ahead,
+            // that is the transfer queued before this one still owning those
+            // frames: retire and let the next completion retry. Far ahead,
+            // the bus counter and our timeline have parted (seen: -1738 ms
+            // after a stall), and waiting would leave this direction dead
+            // while the other keeps inflight above zero; restart from the
+            // bus as the old code always did.
+            if (tried || planned <= now + RESYNC_FRAMES + RESYNC_FAR_FRAMES) break;
+            restart = now + RESYNC_FRAMES;
+        } else if (restart < planned) {
+            // Never move a transfer earlier than planned: those frames belong
+            // to the transfer queued before it.
+            continue;
+        }
+        tried = 1;
+        last = IsochQueue(isInput, idx, restart);
+        if (last != kIOReturnSuccess) continue;
+        unsigned gap = GapUframes(planned, restart);
+        if (isInput) { g.pendingInGapUframes += gap; g.resyncsIn++; }
+        else         { g.pendingOutGapUframes += gap; g.resyncsOut++; }
+        g.resyncs++;
+        PushEventCode(isInput ? EV_RESYNC_IN : EV_RESYNC_OUT,
+                      (int)((int64_t)now - (int64_t)planned), (int)gap, (int)first, 0);
+        *next = restart;
+        return 1;
+    }
+    g.submitFails++;
+    PushEventCode(EV_SUBMIT_FAIL, isInput, now ? (int)((int64_t)now - (int64_t)planned) : INT_MIN,
+                  (int)last, 0);
+    return 0;
+}
+
 static int SubmitIn(int idx)
 {
     if (!g.running || g.inRef[idx].pending) return 0;
@@ -995,26 +1108,7 @@ static int SubmitIn(int idx)
         g.inList[idx][f].frActCount = 0;
         g.inList[idx][f].frStatus   = 0;
     }
-    IOReturn r = (*g.intf)->ReadIsochPipeAsync(g.intf, g.pipeIsoIn, g.inBuf[idx], g.nextIn,
-                                               XFER_UFRAMES, g.inList[idx],
-                                               XferComplete, &g.inRef[idx]);
-    if (r != kIOReturnSuccess) {
-        UInt64 now = BusFrameNow();
-        if (!now) { g.submitFails++; return 0; }
-        UInt64 restart = now + RESYNC_FRAMES;
-        unsigned gap = GapUframes(g.nextIn, restart);
-        g.pendingInGapUframes += gap;
-        // a: how far the bus had already passed the planned frame (ms);
-        // b: the gap the device sees, in microframes.
-        PushEvent(EV_RESYNC_IN, (int)((int64_t)now - (int64_t)g.nextIn), (int)gap, 0);
-        g.nextIn = restart;
-        g.resyncs++;
-        g.resyncsIn++;
-        r = (*g.intf)->ReadIsochPipeAsync(g.intf, g.pipeIsoIn, g.inBuf[idx], g.nextIn,
-                                          XFER_UFRAMES, g.inList[idx],
-                                          XferComplete, &g.inRef[idx]);
-        if (r != kIOReturnSuccess) { g.submitFails++; return 0; }
-    }
+    if (!QueueWithResync(1, idx)) return 0;
     // Completions arrive in bus order, so the gap is accounted just before
     // the first frames that came after it.
     g.inRef[idx].busFrame = g.nextIn;
@@ -1183,26 +1277,10 @@ static int SubmitOut(int idx)
         g.outList[idx][f].frStatus   = 0;
     }
     g.lastOutPeak = peak;
-    IOReturn r = (*g.intf)->WriteIsochPipeAsync(g.intf, g.pipeIsoOut, buf, g.nextOut,
-                                                XFER_UFRAMES, g.outList[idx],
-                                                XferComplete, &g.outRef[idx]);
-    if (r != kIOReturnSuccess) {
-        UInt64 now = BusFrameNow();
-        if (!now) { g.submitFails++; return 0; }
-        UInt64 restart = now + RESYNC_FRAMES;
-        // This buffer is already built; the frames it pushed later are made
-        // up by skipping ahead in the ones after it.
-        unsigned gap = GapUframes(g.nextOut, restart);
-        g.pendingOutGapUframes += gap;
-        PushEvent(EV_RESYNC_OUT, (int)((int64_t)now - (int64_t)g.nextOut), (int)gap, 0);
-        g.nextOut = restart;
-        g.resyncs++;
-        g.resyncsOut++;
-        r = (*g.intf)->WriteIsochPipeAsync(g.intf, g.pipeIsoOut, buf, g.nextOut,
-                                           XFER_UFRAMES, g.outList[idx],
-                                           XferComplete, &g.outRef[idx]);
-        if (r != kIOReturnSuccess) { g.submitFails++; return 0; }
-    }
+    // This buffer is already built; if it has to go out later than planned,
+    // the frames it pushed back are made up by skipping ahead in the ones
+    // after it (pendingOutGapUframes).
+    if (!QueueWithResync(0, idx)) return 0;
     g.outRef[idx].busFrame = g.nextOut;
     g.nextOut += XFER_FRAMES;
     g.outRef[idx].pending = 1;
@@ -1224,7 +1302,7 @@ static void RearmAll(void)
               (int)((int64_t)now - (int64_t)g.nextOut), 0);
     g.nextIn = g.nextOut = restart;
     g.rearms++;
-    for (int i = 0; i < NBUF; i++) SubmitIn(i);
+    for (int i = 0; i < NBUF_IN; i++) SubmitIn(i);
     for (int i = 0; i < NBUF; i++) SubmitOut(i);
     MidiRxPost();
 }
@@ -1288,11 +1366,34 @@ static void XferComplete(void *refcon, IOReturn result, void *arg0)
         // transfer's last bus frame.
         uint64_t host = ClockObserve(pos, BusFrameHostTime(ref->busFrame + (UInt64)XFER_FRAMES));
         PublishClock(pos, host, 0);
+        // StartIO returns only now, with a clock anchored on real device
+        // frames. Returning before this left CoreAudio extrapolating from
+        // (0 frames, session start) for the ~16 ms until the first IN
+        // transfer landed; the first real anchor then disagreed by ~800
+        // frames and every start began with an overload and a time jump.
+        if (g.startPending && pos > 0) {
+            g.startPending = 0;
+            SignalStart(0);
+        }
     }
 
     if (g.running) {
-        if (ref->isInput) SubmitIn(ref->idx);
-        else              SubmitOut(ref->idx);
+        int ok = ref->isInput ? SubmitIn(ref->idx) : SubmitOut(ref->idx);
+        // A buffer whose resubmission failed used to sit out until the 250 ms
+        // watchdog. With three in flight that leaves two, every later submit
+        // is then too close to the bus, and the log showed exactly that: runs
+        // of a resync every 5 ms lasting up to a watchdog period. Put retired
+        // buffers of this direction back as soon as the chain is healthy
+        // again; they take the frames after this one, so bus order holds.
+        if (ok) {
+            if (ref->isInput) {
+                for (int i = 0; i < NBUF_IN; i++)
+                    if (!g.inRef[i].pending && !SubmitIn(i)) break;
+            } else {
+                for (int i = 0; i < NBUF; i++)
+                    if (!g.outRef[i].pending && !SubmitOut(i)) break;
+            }
+        }
         if (g.inflight == 0) RearmAll();
     } else if (g.inflight == 0 && !g.midiPosted) {
         CFRunLoopStop(CFRunLoopGetCurrent());
@@ -1419,6 +1520,11 @@ static int OpenAndConfigure(void)
 static void WatchdogFired(CFRunLoopTimerRef timer, void *info)
 {
     (void)timer; (void)info;
+    // No device frame within 250 ms: release StartIO anyway, as before.
+    if (g.startPending) {
+        g.startPending = 0;
+        SignalStart(g.running ? 0 : -1);
+    }
     if (!g.running && g.inflight == 0 && !g.midiPosted) {
         CFRunLoopStop(CFRunLoopGetCurrent());
         return;
@@ -1426,10 +1532,10 @@ static void WatchdogFired(CFRunLoopTimerRef timer, void *info)
     if (g.running && g.inflight == 0) RearmAll();
     else if (g.running) {
         // A failed IN chain cannot recover by waiting for OUT to also fail.
-        for (int i = 0; i < NBUF; i++) {
+        for (int i = 0; i < NBUF_IN; i++)
             if (!g.inRef[i].pending) SubmitIn(i);
+        for (int i = 0; i < NBUF; i++)
             if (!g.outRef[i].pending) SubmitOut(i);
-        }
     }
     // A read that fails to go back out would silently end the MIDI IN path,
     // and nothing else would ever notice: the pipe is idle by design.
@@ -1441,13 +1547,15 @@ static void WatchdogFired(CFRunLoopTimerRef timer, void *info)
 typedef struct {
     unsigned resyncIn, resyncOut, rearms, inStarve, outStarve, lost;
     unsigned frErrIn, frErrOut, xferErrIn, xferErrOut, clockResets, outIdle;
+    unsigned submitFails;
 } CounterSnapshot;
 
 static CounterSnapshot TakeSnapshot(void)
 {
     return (CounterSnapshot){
         g.resyncsIn, g.resyncsOut, g.rearms, g.inStarve, g.outStarve, g.inLostFrames,
-        g.frErrIn, g.frErrOut, g.xferErrIn, g.xferErrOut, g.clockResets, g.outIdleEvents };
+        g.frErrIn, g.frErrOut, g.xferErrIn, g.xferErrOut, g.clockResets, g.outIdleEvents,
+        g.submitFails };
 }
 
 static double SessionSeconds(uint64_t host)
@@ -1489,8 +1597,17 @@ static void MonitorTick(FILE *log, CounterSnapshot *prev)
         switch (g.events[i].kind) {
         case EV_RESYNC_IN:
         case EV_RESYNC_OUT:
-            fprintf(log, "[%s t=%.3fs] resync %s: 予定フレームを %d ms 過ぎていた  欠落 %.3f ms\n",
-                    wall, t, g.events[i].kind == EV_RESYNC_IN ? "IN " : "OUT", a, b / 8.0);
+            fprintf(log, "[%s t=%.3fs] resync %s: 予定フレームを %d ms 過ぎていた  欠落 %.3f ms  (IOReturn 0x%08x)\n",
+                    wall, t, g.events[i].kind == EV_RESYNC_IN ? "IN " : "OUT", a, b / 8.0,
+                    (unsigned)g.events[i].c);
+            break;
+        case EV_SUBMIT_FAIL:
+            if (b == INT_MIN)
+                fprintf(log, "[%s t=%.3fs] 転送の再投入に失敗 %s: バスフレーム取得不可  (IOReturn 0x%08x)\n",
+                        wall, t, a ? "IN " : "OUT", (unsigned)g.events[i].c);
+            else
+                fprintf(log, "[%s t=%.3fs] 転送の再投入に失敗 %s: 予定フレームを %d ms 過ぎていた  (IOReturn 0x%08x)\n",
+                        wall, t, a ? "IN " : "OUT", b, (unsigned)g.events[i].c);
             break;
         case EV_REARM:
             fprintf(log, "[%s t=%.3fs] rearm: 全転送が停止  IN %d ms / OUT %d ms 遅れ\n", wall, t, a, b);
@@ -1523,13 +1640,14 @@ static void MonitorTick(FILE *log, CounterSnapshot *prev)
         FormatMargin(outM, sizeof(outM), outWin);
         fprintf(log, "[%s t=%.0fs] 1秒集計: resync IN+%u OUT+%u rearm+%u | 録音先読み+%u (最小余裕 %s) | "
                      "出力枯渇+%u (最小余裕 %s) | 出力未使用+%u | 欠落補完+%u | µframe異常 in+%u out+%u | "
-                     "転送失敗 in+%u out+%u | フィルタ再始動+%u | クロック最大ずれ %ld µs | 完了遅延最大 %d ms\n",
+                     "転送失敗 in+%u out+%u | 再投入失敗+%u | フィルタ再始動+%u | クロック最大ずれ %ld µs | 完了遅延最大 %d ms\n",
                 wall, SessionSeconds(mach_absolute_time()),
                 cur.resyncIn - prev->resyncIn, cur.resyncOut - prev->resyncOut, cur.rearms - prev->rearms,
                 cur.inStarve - prev->inStarve, inM, cur.outStarve - prev->outStarve, outM,
                 cur.outIdle - prev->outIdle,
                 cur.lost - prev->lost, cur.frErrIn - prev->frErrIn, cur.frErrOut - prev->frErrOut,
                 cur.xferErrIn - prev->xferErrIn, cur.xferErrOut - prev->xferErrOut,
+                cur.submitFails - prev->submitFails,
                 cur.clockResets - prev->clockResets, errWin, lateWin);
     }
     *prev = cur;
@@ -1553,9 +1671,9 @@ static void *MonitorThread(void *arg)
         struct tm tmv;
         localtime_r(&now, &tmv);
         strftime(wall, sizeof(wall), "%Y-%m-%d %H:%M:%S", &tmv);
-        fprintf(log, "=== %s 開始 %d Hz  uframes=%d nbuf=%d  lead=%u フレーム  "
+        fprintf(log, "=== %s 開始 %d Hz  uframes=%d nbuf=%d in_nbuf=%d  lead=%u フレーム  "
                      "セーフティ in=%u out=%u ===\n",
-                wall, g.rate, gUframes, gNbuf, g.leadFrames,
+                wall, g.rate, gUframes, gNbuf, gNbufIn, g.leadFrames,
                 A8DJ_UsbSafetyOffsetFrames(g.rate, 1), A8DJ_UsbSafetyOffsetFrames(g.rate, 0));
         fflush(log);
     }
@@ -1638,7 +1756,7 @@ static void *StreamThread(void *arg)
     }
     CFRunLoopAddTimer(g.runLoop, watchdog, kCFRunLoopDefaultMode);
 
-    for (int i = 0; i < NBUF; i++) SubmitIn(i);
+    for (int i = 0; i < NBUF_IN; i++) SubmitIn(i);
     for (int i = 0; i < NBUF; i++) SubmitOut(i);
 
     // Only now, with the setup commands done, does the async reader take over
@@ -1649,19 +1767,20 @@ static void *StreamThread(void *arg)
 
 
     int haveIn = 0, haveOut = 0;
-    for (int i = 0; i < NBUF; i++) {
-        haveIn += g.inRef[i].pending;
-        haveOut += g.outRef[i].pending;
-    }
+    for (int i = 0; i < NBUF_IN; i++) haveIn += g.inRef[i].pending;
+    for (int i = 0; i < NBUF; i++) haveOut += g.outRef[i].pending;
     if (!haveIn || !haveOut) {
         g.running = 0;
         SetStatus("initial-transfer-failed");
     } else SetStatus("streaming");
     if (g.running && pthread_create(&g.monThread, NULL, MonitorThread, NULL) == 0) g.monValid = 1;
-    SignalStart(g.running ? 0 : -1);
+    // Success is signalled from the first IN completion (or the watchdog).
+    if (g.running) g.startPending = 1;
+    else SignalStart(-1);
 
     SetRealtimeThread((double)XFER_UFRAMES / 8.0);
     CFRunLoopRun();
+    if (g.startPending) { g.startPending = 0; SignalStart(-1); }
     if (atomic_exchange(&g.running, 0)) SetStatus("usb-loop-ended");
 
     if (watchdog) {
@@ -1711,6 +1830,9 @@ static void *PrepThread(void *arg)
 //   (edits are picked up between sessions; see A8DJ_UsbReloadConfig)
 //   uframes=8|16|24|32     microframes per transfer
 //   nbuf=2|3|4             transfers in flight (raised until >= 3 ms queued)
+//   in_nbuf=2..8           IN reads in flight (default: nbuf). Capture latency
+//                          does not depend on it; a deeper IN queue only gives
+//                          late callbacks more room before the clock resyncs
 //   in_margin_us=N         input slack beyond one transfer (default: one transfer)
 //   out_margin_us=N        output slack beyond lead + one transfer (default 0)
 //   hw_latency_in_us=N     converter/device latency reported to apps (default 0)
@@ -1724,9 +1846,10 @@ static void ApplyProfile(int uframes, int nbuf)
 {
     if (uframes >= 8 && uframes <= XFER_UFRAMES_MAX && (uframes % 8) == 0)
         gUframes = uframes;
-    if (nbuf >= 2 && nbuf <= NBUF_MAX)
+    if (nbuf >= 2 && nbuf <= NBUF_OUT_MAX)
         gNbuf = nbuf;
 }
+
 
 static int ClampUs(int us)
 {
@@ -1793,13 +1916,15 @@ static void ApplyKey(const char *line)
     else if (sscanf(line, " out_margin_us = %d", &v) == 1)     gOutMarginUs = ClampUs(v);
     else if (sscanf(line, " hw_latency_in_us = %d", &v) == 1)  gHwLatencyInUs = ClampUs(v);
     else if (sscanf(line, " hw_latency_out_us = %d", &v) == 1) gHwLatencyOutUs = ClampUs(v);
+    else if (sscanf(line, " in_nbuf = %d", &v) == 1 && v >= 2 && v <= NBUF_MAX) gInNbufKey = v;
 }
 
 static void LoadConfig(void)
 {
-    gUframes = 16; gNbuf = 4;
+    gUframes = 16; gNbuf = 4; gNbufIn = 4;
     gInMarginUs = -1; gOutMarginUs = 0;
     gHwLatencyInUs = gHwLatencyOutUs = 0;
+    gInNbufKey = -1;
     gConfigStamp = CurrentConfigStamp();
     if (gConfigStamp.which < 0) return;
     FILE *f = fopen(kConfigPaths[gConfigStamp.which], "r");
@@ -1818,7 +1943,9 @@ static void LoadConfig(void)
     // transfer's frame has already passed by the time the previous one
     // completes, so every single submission is rescheduled (8x2 = 2 ms:
     // 12,000 resyncs a minute). Keep the queue at or above 3 ms.
-    while (gNbuf * gUframes < 24 && gNbuf < NBUF_MAX) gNbuf++;
+    while (gNbuf * gUframes < 24 && gNbuf < NBUF_OUT_MAX) gNbuf++;
+    gNbufIn = gInNbufKey > 0 ? gInNbufKey : gNbuf;
+    while (gNbufIn * gUframes < 24 && gNbufIn < NBUF_MAX) gNbufIn++;
 }
 
 // Re-read the config if it changed, but only between sessions: the engine's
@@ -1832,6 +1959,8 @@ int A8DJ_UsbReloadConfig(void)
     int u = gUframes, n = gNbuf, im = gInMarginUs, om = gOutMarginUs;
     int hi = gHwLatencyInUs, ho = gHwLatencyOutUs;
     LoadConfig();
+    // in_nbuf takes effect at the next start and changes nothing CoreAudio
+    // is told, so it does not count as a change here.
     return u != gUframes || n != gNbuf || im != gInMarginUs || om != gOutMarginUs ||
            hi != gHwLatencyInUs || ho != gHwLatencyOutUs;
 }
@@ -1890,6 +2019,7 @@ static void ResetSession(void)
     g.runLoop        = NULL;
     g.inflight       = 0;
     g.started        = 0;
+    g.startPending   = 0;
     g.startResult    = 0;
     g.cancelStart    = 0;
     g.running        = 0;
@@ -2036,7 +2166,7 @@ void A8DJ_UsbStop(void)
 
 int A8DJ_UsbGetClock(uint64_t *outFrames, uint64_t *outHostTime, uint64_t *outSeed)
 {
-    if (!g.running) return 0;
+    if (!g.running || g.startPending) return 0;
     for (int attempt = 0; attempt < 8; attempt++) {
         uint64_t sequence = atomic_load(&g.clockSequence);
         if (sequence & 1) continue;

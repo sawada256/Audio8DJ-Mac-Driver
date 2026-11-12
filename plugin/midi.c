@@ -6,6 +6,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
@@ -53,7 +54,14 @@ static void *MidiThread(void *arg)
             while (off < n) {
                 int chunk = (int)n - off;
                 if (chunk > 60) chunk = 60;    // only 40-byte writes are verified
-                if (A8DJ_UsbMidiSend(buf + off, chunk) != 0) gDropped++;
+                // -2 is transient (EP1 read being reposted, device busy):
+                // retry for up to ~40 ms before counting the bytes as lost.
+                int rc = A8DJ_UsbMidiSend(buf + off, chunk);
+                for (int t = 0; rc == -2 && t < 20 && gRun; t++) {
+                    usleep(2 * 1000);
+                    rc = A8DJ_UsbMidiSend(buf + off, chunk);
+                }
+                if (rc != 0) gDropped++;
                 off += chunk;
             }
             busy = 1;
@@ -66,7 +74,15 @@ static void *MidiThread(void *arg)
         int got = A8DJ_UsbMidiReceive(rx, (int)sizeof(rx));
         if (got > 0) { A8DJ_MidiFromDevice(rx, got); busy = 1; }
 
-        if (!busy) usleep(2 * 1000);
+        // Wait for the FIFO instead of sleeping blind: host -> device bytes
+        // go out as soon as they arrive. Device -> host bytes only exist
+        // while streaming, so only then is a short timeout needed; idle,
+        // this thread used to wake 500 times a second inside coreaudiod for
+        // nothing.
+        if (!busy) {
+            struct pollfd p = { .fd = gToDevFd, .events = POLLIN };
+            if (poll(&p, 1, A8DJ_UsbMidiActive() ? 2 : 200) < 0) usleep(2 * 1000);
+        }
     }
     return NULL;
 }
