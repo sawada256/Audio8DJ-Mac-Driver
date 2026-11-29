@@ -192,7 +192,7 @@ static void TestStatusProperty(void)
 {
     CFDictionaryRef d = GetDict(kA8DJPropertyStatus);
     const char *keys[] = { "connected", "streaming", "midi", "rate", "firmware", "uframes", "nbuf",
-        "inNbuf", "inMarginUs", "outMarginUs", "hwLatencyInUs", "hwLatencyOutUs", "resyncsIn",
+        "inNbuf", "linkAlt", "inMarginUs", "outMarginUs", "hwLatencyInUs", "hwLatencyOutUs", "resyncsIn",
         "resyncsOut", "inStarve", "outStarve", "clockErrMaxUs", "midiSendFails", "midiLost" };
     for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) (void)DictInt(d, keys[i]);
     assert(DictInt(d, "resyncsIn") == 3 && DictInt(d, "firmware") == 0x18 && DictInt(d, "uframes") == 8);

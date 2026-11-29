@@ -80,6 +80,7 @@ uint16_t A8DJ_UsbFirmwareVersion(void);
 // Counters belong to the current (or last) streaming session.
 typedef struct {
     int      streaming, midi;
+    int      linkAlt;           // alt setting of the idle link, -1 if none
     unsigned resyncsIn, resyncsOut, inStarve, outStarve, midiSendFails, midiLost;
     long     clockErrMaxUs;
     int      uframes, nbuf, inNbuf, inMarginUs, outMarginUs, hwLatencyInUs, hwLatencyOutUs;

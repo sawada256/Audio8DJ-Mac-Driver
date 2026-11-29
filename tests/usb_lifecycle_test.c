@@ -827,6 +827,25 @@ static void TestConfigComments(void)
     LoadConfig();
 }
 
+// Alt setting 0 has only EP1: enough for the idle link, not for streaming.
+static void TestPipesPerAltSetting(void)
+{
+    g.pipeBulkIn = 1; g.pipeBulkOut = 2; g.pipeIsoIn = 0; g.pipeIsoOut = 0;
+    assert(PipesReady(0) && !PipesReady(1));
+    g.pipeIsoIn = 3; g.pipeIsoOut = 4;
+    assert(PipesReady(1));
+    g.pipeBulkIn = 0;
+    assert(!PipesReady(0) && !PipesReady(1));
+    g.pipeBulkIn = g.pipeBulkOut = g.pipeIsoIn = g.pipeIsoOut = 0;
+    g.linkAlt = 0; g.linkUp = 1;
+    A8DJ_Stats st;
+    A8DJ_UsbGetStats(&st);
+    assert(st.linkAlt == 0);
+    g.linkUp = 0;
+    A8DJ_UsbGetStats(&st);
+    assert(st.linkAlt == -1);                        // no idle link
+}
+
 static void TestDefaultIsFast(void)
 {
     // No config file: the engine must come up on the measured fast profile.
@@ -888,5 +907,6 @@ int main(int argc, char **argv)
     TestStateFileIsOpenedSafely();
     TestLinkBackoff();
     TestConfigComments();
+    TestPipesPerAltSetting();
     puts("PASS: startup cancellation, stale/quarantined buffers, MIDI ownership, audio bounds, coherent clock, IN loss/gaps, graded resync and recovery, clock filter, capture past end, conversion, diagnostics, signed margins, idle output, default fast profile, MIDI and control without streaming, link handover");
 }

@@ -179,7 +179,16 @@ void A8DJ_UsbLinkUp(void)
         g.running || g.threadValid || g.prepBusy || !g.prepDone) return;
     CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
     if (!LinkMayTry(now)) return;
-    if (OpenInterface() != 0) { CloseInterface(); LinkFailed(now); return; }
+    // ponytail: alt 0 confirmed to carry EP1 (descriptor), but Linux always
+    // runs on alt 1; fall back to it if the firmware stays silent on alt 0.
+    g.linkAlt = 0;
+    int rc = OpenInterface(0);
+    if (rc == -2) {
+        CloseInterface();
+        g.linkAlt = 1;
+        rc = OpenInterface(1);
+    }
+    if (rc != 0) { CloseInterface(); LinkFailed(now); return; }
 
     CFRunLoopSourceRef src = NULL;
     if ((*g.intf)->CreateInterfaceAsyncEventSource(g.intf, &src) != KERN_SUCCESS || !src) {
@@ -310,6 +319,7 @@ void A8DJ_UsbGetStats(A8DJ_Stats *out)
     if (!out) return;
     *out = (A8DJ_Stats){
         .streaming = g.running, .midi = g.running || g.linkUp,
+        .linkAlt = g.linkUp ? g.linkAlt : -1,
         .resyncsIn = g.resyncsIn, .resyncsOut = g.resyncsOut,
         .inStarve = g.inStarve, .outStarve = g.outStarve,
         .midiSendFails = g.midiSendFails, .midiLost = g.midiLost,

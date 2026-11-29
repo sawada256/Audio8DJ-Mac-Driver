@@ -677,6 +677,7 @@ static CFDictionaryRef CopyStatusDict(void)
     PutNumber(d, CFSTR("uframes"), st.uframes);
     PutNumber(d, CFSTR("nbuf"), st.nbuf);
     PutNumber(d, CFSTR("inNbuf"), st.inNbuf);
+    PutNumber(d, CFSTR("linkAlt"), st.linkAlt);
     PutNumber(d, CFSTR("inMarginUs"), st.inMarginUs);
     PutNumber(d, CFSTR("outMarginUs"), st.outMarginUs);
     PutNumber(d, CFSTR("hwLatencyInUs"), st.hwLatencyInUs);

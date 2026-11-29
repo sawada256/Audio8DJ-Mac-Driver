@@ -155,6 +155,7 @@ static struct {
     _Atomic int      linkReady;      // link thread has posted (or failed to post) the reader
     double           linkRetryAt;    // LinkUp backoff after a failed open
     double           linkBackoff;
+    int              linkAlt;        // alt setting the idle link runs on
     int              ctlHaveSaved;
     int              ctlSavedLoaded;
     A8DJ_Control     ctlSaved;
@@ -1443,9 +1444,16 @@ static void SignalStart(int result)
     pthread_mutex_unlock(&g.startMutex);
 }
 
-// Opens the device and interface, finds the pipes and reads the device info.
-// Shared by the streaming session and the device link.
-static int OpenInterface(void)
+static int PipesReady(int alt)
+{
+    return g.pipeBulkOut && g.pipeBulkIn && (alt == 0 || (g.pipeIsoIn && g.pipeIsoOut));
+}
+
+// Opens the device and interface on the given alt setting, finds the pipes
+// and reads the device info. Alt 1 (isochronous endpoints) streams; alt 0 has
+// only EP1, which is all the idle link needs, without reserving bus bandwidth.
+// Returns 0, -1 on failure, -2 if the device did not answer GET_DEVICE_INFO.
+static int OpenInterface(int alt)
 {
     uint16_t pid = 0, rel = 0;
     DevIf dev = FindDevice(&pid, &rel);
@@ -1511,8 +1519,8 @@ static int OpenInterface(void)
     if ((*g.intf)->USBInterfaceOpen(g.intf) != KERN_SUCCESS) { SetStatus("intf-busy"); return -1; }
 
     // The isochronous endpoints only exist on alt setting 1.
-    if ((*g.intf)->SetAlternateInterface(g.intf, 1) != KERN_SUCCESS) {
-        SetStatus("alt1-failed");
+    if ((*g.intf)->SetAlternateInterface(g.intf, (UInt8)alt) != KERN_SUCCESS) {
+        SetStatus(alt ? "alt1-failed" : "alt0-failed");
         return -1;
     }
 
@@ -1520,21 +1528,22 @@ static int OpenInterface(void)
     g.pipeBulkIn  = FindPipe(g.intf, EP1_BULK_IN);
     g.pipeIsoIn   = FindPipe(g.intf, EP_ISO_IN);
     g.pipeIsoOut  = FindPipe(g.intf, EP_ISO_OUT);
-    if (!g.pipeBulkOut || !g.pipeBulkIn || !g.pipeIsoIn || !g.pipeIsoOut) {
+    if (!PipesReady(alt)) {
         SetStatus("pipes-missing");
         return -1;
     }
 
     uint8_t reply[512];
     UInt32  got = 0;
-    if (Ep1Cmd(EP1_CMD_GET_DEVICE_INFO, NULL, 0, reply, sizeof(reply), &got) == 0 && got >= 3)
-        g.fwVersion = (uint16_t)(reply[1] | reply[2] << 8);
+    if (Ep1Cmd(EP1_CMD_GET_DEVICE_INFO, NULL, 0, reply, sizeof(reply), &got) != 0) return -2;
+    if (got >= 3) g.fwVersion = (uint16_t)(reply[1] | reply[2] << 8);
     return 0;
 }
 
 static int OpenAndConfigure(void)
 {
-    if (OpenInterface() != 0) return -1;
+    // Upstream ignored a missing device-info reply here; so does streaming.
+    if (OpenInterface(1) == -1) return -1;
     uint8_t reply[512];
     UInt32  got = 0;
 
