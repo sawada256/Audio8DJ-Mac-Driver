@@ -7,6 +7,7 @@ DRIVER='/Library/Audio/Plug-Ins/HAL/hnAudio8DJ.driver'
 AGENT='/Library/LaunchAgents/de.hn-worx.a8dj.midid.plist'
 BINARY='/usr/local/bin/a8dj-midid'
 TOOLS=('/usr/local/bin/a8dj-ctl' '/usr/local/bin/a8dj-loopback')
+APP='/Applications/hn Audio 8 DJ.app'
 LABEL='de.hn-worx.a8dj.midid'
 
 console_account() {
@@ -27,7 +28,7 @@ prepare() {
     local backup="$SUPPORT/Backups/$(date '+%Y%m%d-%H%M%S')-$$"
     mkdir -p "$backup"
     chmod 755 "$SUPPORT" "$SUPPORT/Backups"
-    for path in "$DRIVER" "$AGENT" "$BINARY" "${TOOLS[@]}"; do
+    for path in "$DRIVER" "$AGENT" "$BINARY" "${TOOLS[@]}" "$APP"; do
         if [ -e "$path" ]; then
             mkdir -p "$backup$(dirname "$path")"
             ditto "$path" "$backup$path"
@@ -44,8 +45,8 @@ prepare() {
     echo "バックアップ先: $backup"
 }
 activate() {
-    chown -R root:wheel "$DRIVER"
-    chmod -R go-w "$DRIVER"
+    chown -R root:wheel "$DRIVER" "$APP"
+    chmod -R go-w "$DRIVER" "$APP"
     chown root:wheel "$AGENT" "$BINARY" "${TOOLS[@]}" "$SUPPORT/manage.sh"
     chmod 644 "$AGENT"
     chmod 755 "$BINARY" "${TOOLS[@]}" "$SUPPORT/manage.sh"
@@ -74,7 +75,8 @@ uninstall() {
     if [ -n "$CONSOLE_HOME" ]; then
         rm -f "$CONSOLE_HOME/Library/LaunchAgents/$LABEL.plist"
     fi
-    rm -rf "$DRIVER"
+    rm -rf "$DRIVER" "$APP"
+    rm -f "$CONSOLE_HOME/Library/LaunchAgents/de.hn-worx.a8dj.app.plist" 2>/dev/null || true
     rm -f "$AGENT" "$BINARY" "${TOOLS[@]}" "$SUPPORT/manage.sh" "$SUPPORT/README.txt"
     pkgutil --forget de.hn-worx.a8dj.installer >/dev/null 2>&1 || true
     killall coreaudiod 2>/dev/null || true

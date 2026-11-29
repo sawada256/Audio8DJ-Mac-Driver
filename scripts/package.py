@@ -40,10 +40,11 @@ def main():
     bundle = BUILD / 'hnAudio8DJ.driver'
     midi = BUILD / 'bin/a8dj-midid'
     tools = [BUILD / 'bin/a8dj-ctl', BUILD / 'bin/a8dj-loopback']
+    app = BUILD / 'hn Audio 8 DJ.app'
     info = plistlib.loads((bundle / 'Contents/Info.plist').read_bytes())
     if info['CFBundleShortVersionString'] != VERSION:
         raise SystemExit('VERSION and plugin/Info.plist do not match')
-    for binary in (bundle / 'Contents/MacOS/Audio8DJ', midi, *tools):
+    for binary in (bundle / 'Contents/MacOS/Audio8DJ', midi, *tools, app / 'Contents/MacOS/hnAudio8DJ'):
         run('lipo', binary, '-verify_arch', 'arm64', 'x86_64')
         run('codesign', '--verify', '--strict', binary)
     if STAGE.exists():
@@ -54,6 +55,7 @@ def main():
     copy(midi, PAYLOAD / 'usr/local/bin/a8dj-midid')
     for tool in tools:
         copy(tool, PAYLOAD / 'usr/local/bin' / tool.name)
+    copy(app, PAYLOAD / 'Applications' / app.name)
     copy(ROOT / 'packaging/de.hn-worx.a8dj.midid.plist',
          PAYLOAD / 'Library/LaunchAgents/de.hn-worx.a8dj.midid.plist')
     support = PAYLOAD / 'Library/Application Support/hnAudio8DJ'

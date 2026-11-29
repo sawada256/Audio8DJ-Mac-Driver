@@ -40,10 +40,12 @@ for destination in \
     '/Library/LaunchAgents/de.hn-worx.a8dj.midid.plist' \
     '/usr/local/bin/a8dj-midid' \
     '/usr/local/bin/a8dj-ctl' \
-    '/usr/local/bin/a8dj-loopback'; do
+    '/usr/local/bin/a8dj-loopback' \
+    '/Applications/hn Audio 8 DJ.app'; do
     mkdir -p "$(dirname "$destination")"
     # Replace the complete bundle so obsolete files cannot survive an update.
-    if [ "$destination" = /Library/Audio/Plug-Ins/HAL/hnAudio8DJ.driver ]; then
+    if [ "$destination" = /Library/Audio/Plug-Ins/HAL/hnAudio8DJ.driver ] ||
+       [ "$destination" = '/Applications/hn Audio 8 DJ.app' ]; then
         rm -rf "$destination"
     fi
     ditto "payload$destination" "$destination"

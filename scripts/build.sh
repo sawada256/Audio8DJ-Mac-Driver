@@ -16,3 +16,4 @@ for name in a8dj-midid a8dj-audio a8dj-loopback a8dj-ctl; do
         -o "build/bin/$name" "tools/$name.c" "${frameworks[@]}"
     codesign --force --sign - --timestamp=none "build/bin/$name"
 done
+bash scripts/build-app.sh

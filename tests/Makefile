@@ -26,8 +26,12 @@ midi_transport_test: midi_transport_test.c ../plugin/midi_fifo.h ../plugin/midi_
 control_test: control_test.c ../plugin/a8dj_control.h
 	$(CC) -O2 -Wall -Wextra -Werror -I../plugin -o $@ control_test.c
 
-test: control_test pack_test midi_test lifecycle_test usb_lifecycle_test audio_ring_test midi_transport_test
+config_file_test: config_file_test.swift ../app/Sources/ConfigFile.swift
+	swiftc -swift-version 5 -parse-as-library -O -o $@ config_file_test.swift ../app/Sources/ConfigFile.swift
+
+test: control_test config_file_test pack_test midi_test lifecycle_test usb_lifecycle_test audio_ring_test midi_transport_test
 	./control_test
+	./config_file_test
 	./pack_test
 	@echo
 	./midi_test
@@ -37,6 +41,6 @@ test: control_test pack_test midi_test lifecycle_test usb_lifecycle_test audio_r
 	./midi_transport_test
 
 clean:
-	rm -f control_test pack_test midi_test lifecycle_test usb_lifecycle_test audio_ring_test midi_transport_test
+	rm -f control_test config_file_test pack_test midi_test lifecycle_test usb_lifecycle_test audio_ring_test midi_transport_test
 
 .PHONY: all test clean
