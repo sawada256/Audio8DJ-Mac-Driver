@@ -156,6 +156,8 @@ static struct {
     double           linkRetryAt;    // LinkUp backoff after a failed open
     double           linkBackoff;
     int              linkAlt;        // alt setting the idle link runs on
+    _Atomic int      ep1LastCmd;     // diagnostics: command byte of the last EP1 IN packet
+    _Atomic int      ep1LastResult;  // diagnostics: IOReturn of the last EP1 IN completion
     int              ctlHaveSaved;
     int              ctlSavedLoaded;
     A8DJ_Control     ctlSaved;
@@ -354,6 +356,7 @@ static int gOutMarginUs    = 0;
 static int gHwLatencyInUs  = 0;
 static int gHwLatencyOutUs = 0;
 static int gInNbufKey  = -1;   // in_nbuf from the file, -1 if absent
+static int gLinkAltKey = -1;   // link_alt from the file: force the idle alt setting
 
 static uint32_t UsToFrames(int us, double inRate)
 {
@@ -414,26 +417,26 @@ static void PublishStatus(void)
     if (!f) { pthread_mutex_unlock(&gStatusFileMutex); return; }
     fprintf(f,
             "%s rate=%d\n"
-            "deviceFrames = %llu   (isoc IN 到着数 = 公開クロック)\n"
-            "outFrames    = %llu   (OUT 読み出し位置)\n"
-            "lastWrite    = %llu   (CoreAudio が最後に書いた位置)\n"
-            "out-read - device = %lld フレーム\n"
-            "CoreAudio書込 - out-read = %lld フレーム\n"
+            "deviceFrames = %llu   (isoc IN frames received = published clock)\n"
+            "outFrames    = %llu   (OUT read position)\n"
+            "lastWrite    = %llu   (last position CoreAudio wrote)\n"
+            "out-read - device = %lld frames\n"
+            "CoreAudio write - out-read = %lld frames\n"
             "capture peak = %.4f\n"
-            "playback peak(読めた値) = %.4f\n"
-            "drift 補正誤差 = %ld フレーム\n"
+            "playback peak (as read) = %.4f\n"
+            "drift correction error = %ld frames\n"
             "resync=%u submitFail=%u rearm=%u\n"
-            "USB: 転送失敗 in=%u out=%u  µframe異常 in=%u out=%u  空 in=%u  端数 in=%u\n"
-            "出力枯渇=%u 回(起動時 %u)  最小余裕=%ld フレーム  クロック補正=%u 回\n"
-            "出力未使用=%u 回%s (CoreAudio が出力を書いていない間は枯渇に数えない)\n"
-            "録音先読み=%u 回  最小余裕=%ld フレーム  欠落を無音で補完=%u フレーム\n"
-            "クロック: 最大ずれ=%ld µs  フィルタ再始動=%u 回\n"
-            "resync 内訳: IN=%u OUT=%u  完了遅延最大=%d ms\n"
-            "直近1秒: クロック最大ずれ=%ld µs  完了遅延最大=%d ms  録音余裕最小=%s  出力余裕最小=%s\n"
-            "イベントログ: " A8DJ_EVENT_LOG "\n"
-            "MIDI in=%u バイト out=%u バイト  EP1受信=%u パケット(ACK %u) 読み出し%s 取りこぼし%u\n"
-            "MIDI 送信失敗=%u 回 (最後 0x%08x、再試行あり)\n"
-            "MIDI ポート: %s\n",
+            "USB: transfer errors in=%u out=%u  uframe errors in=%u out=%u  empty in=%u  short in=%u\n"
+            "output starve=%u (at start %u)  min margin=%ld frames  clock corrections=%u\n"
+            "output idle=%u%s (not counted as starve while CoreAudio writes no output)\n"
+            "capture starve=%u  min margin=%ld frames  gaps filled with silence=%u frames\n"
+            "clock: max error=%ld us  filter restarts=%u\n"
+            "resync split: IN=%u OUT=%u  max completion delay=%d ms\n"
+            "last second: max clock error=%ld us  max completion delay=%d ms  min capture margin=%s  min output margin=%s\n"
+            "event log: " A8DJ_EVENT_LOG "\n"
+            "MIDI in=%u bytes out=%u bytes  EP1 packets=%u (ACK %u) reader %s  lost %u\n"
+            "MIDI send failures=%u (last 0x%08x, retried)\n"
+            "MIDI ports: %s\n",
             A8DJ_UsbStatus(), g.rate,
             (unsigned long long)g.deviceFrames,
             (unsigned long long)g.outFrames,
@@ -444,13 +447,13 @@ static void PublishStatus(void)
             g.resyncs, g.submitFails, g.rearms,
             g.xferErrIn, g.xferErrOut, g.frErrIn, g.frErrOut, g.shortIn, g.inGap,
             g.outStarve, g.startStarve, g.outMarginMin, g.driftFix,
-            g.outIdleEvents, g.outIdle ? " (現在 未使用)" : "",
+            g.outIdleEvents, g.outIdle ? " (idle now)" : "",
             g.inStarve, g.inMarginMin, g.inLostFrames,
             g.clockErrMaxUs, g.clockResets,
             g.resyncsIn, g.resyncsOut, g.cbLateMaxMs,
             (long)gSecClockErrUs, (int)gSecCbLateMs, secIn, secOut,
             g.midiIn, g.midiOut,
-            g.midiPkts, g.midiAcks, g.midiPosted ? "あり" : "なし", g.midiLost,
+            g.midiPkts, g.midiAcks, g.midiPosted ? "posted" : "none", g.midiLost,
             g.midiSendFails, (unsigned)g.midiSendLastErr, A8DJ_MidiStatus());
     fclose(f);
     pthread_mutex_unlock(&gStatusFileMutex);
@@ -828,6 +831,8 @@ static void MidiRxComplete(void *refcon, IOReturn result, void *arg0)
     (void)refcon;
     size_t n = (size_t)(uintptr_t)arg0;
     g.midiPosted = 0;
+    g.ep1LastResult = (int)result;
+    if (result == kIOReturnSuccess && n >= 1 && n <= sizeof(g.midiRx)) g.ep1LastCmd = g.midiRx[0];
 
     int live = g.running || g.linkUp;
     if (live && result == kIOReturnSuccess && n >= 3 && n <= sizeof(g.midiRx)) {
@@ -1639,7 +1644,7 @@ static void MonitorTick(FILE *log, CounterSnapshot *prev)
 
     unsigned head = atomic_load_explicit(&g.evHead, memory_order_acquire);
     if (head - g.evTail > EVENT_RING) {
-        fprintf(log, "[%s] イベント %u 件を取りこぼし\n", wall, head - g.evTail - EVENT_RING);
+        fprintf(log, "[%s] %u events lost\n", wall, head - g.evTail - EVENT_RING);
         g.evTail = head - EVENT_RING;
     }
     for (; g.evTail != head; g.evTail++) {
@@ -1649,35 +1654,35 @@ static void MonitorTick(FILE *log, CounterSnapshot *prev)
         switch (g.events[i].kind) {
         case EV_RESYNC_IN:
         case EV_RESYNC_OUT:
-            fprintf(log, "[%s t=%.3fs] resync %s: 予定フレームを %d ms 過ぎていた  欠落 %.3f ms  (IOReturn 0x%08x)\n",
+            fprintf(log, "[%s t=%.3fs] resync %s: %d ms past the planned frame  gap %.3f ms  (IOReturn 0x%08x)\n",
                     wall, t, g.events[i].kind == EV_RESYNC_IN ? "IN " : "OUT", a, b / 8.0,
                     (unsigned)g.events[i].c);
             break;
         case EV_SUBMIT_FAIL:
             if (b == INT_MIN)
-                fprintf(log, "[%s t=%.3fs] 転送の再投入に失敗 %s: バスフレーム取得不可  (IOReturn 0x%08x)\n",
+                fprintf(log, "[%s t=%.3fs] requeue failed %s: no bus frame  (IOReturn 0x%08x)\n",
                         wall, t, a ? "IN " : "OUT", (unsigned)g.events[i].c);
             else
-                fprintf(log, "[%s t=%.3fs] 転送の再投入に失敗 %s: 予定フレームを %d ms 過ぎていた  (IOReturn 0x%08x)\n",
+                fprintf(log, "[%s t=%.3fs] requeue failed %s: %d ms past the planned frame  (IOReturn 0x%08x)\n",
                         wall, t, a ? "IN " : "OUT", b, (unsigned)g.events[i].c);
             break;
         case EV_REARM:
-            fprintf(log, "[%s t=%.3fs] rearm: 全転送が停止  IN %d ms / OUT %d ms 遅れ\n", wall, t, a, b);
+            fprintf(log, "[%s t=%.3fs] rearm: all transfers stopped  IN %d ms / OUT %d ms late\n", wall, t, a, b);
             break;
         case EV_CLOCK_RESET:
-            fprintf(log, "[%s t=%.3fs] クロックフィルタ再始動: ずれ %+d ms\n", wall, t, a);
+            fprintf(log, "[%s t=%.3fs] clock filter restart: error %+d ms\n", wall, t, a);
             break;
         case EV_OUT_IDLE:
-            fprintf(log, "[%s t=%.3fs] 出力未使用: CoreAudio の書き込みが止まった (直前の不足 %d µframe は枯渇に数えない)\n",
+            fprintf(log, "[%s t=%.3fs] output idle: CoreAudio stopped writing (preceding %d uframe shortfall not counted as starve)\n",
                     wall, t, a);
             break;
         case EV_OUT_RESUME:
-            fprintf(log, "[%s t=%.3fs] 出力再開: 停止 %d ms%s\n", wall, t, a,
-                    a < 1000 ? "  ※短い停止は書き込み側の遅れ(実際の音切れ)の可能性" : "");
+            fprintf(log, "[%s t=%.3fs] output resumed: stopped %d ms%s\n", wall, t, a,
+                    a < 1000 ? "  (short stop: possibly a late writer, i.e. a real dropout)" : "");
             break;
         case EV_CLOCK_SPIKE:
-            fprintf(log, "[%s t=%.3fs] クロックずれ %+d µs (到着が線より%s)\n",
-                    wall, t, a, a > 0 ? "遅い" : "早い");
+            fprintf(log, "[%s t=%.3fs] clock error %+d us (arrival %s than the line)\n",
+                    wall, t, a, a > 0 ? "later" : "earlier");
             break;
         default:
             break;
@@ -1690,9 +1695,9 @@ static void MonitorTick(FILE *log, CounterSnapshot *prev)
         char inM[24], outM[24];
         FormatMargin(inM, sizeof(inM), inWin);
         FormatMargin(outM, sizeof(outM), outWin);
-        fprintf(log, "[%s t=%.0fs] 1秒集計: resync IN+%u OUT+%u rearm+%u | 録音先読み+%u (最小余裕 %s) | "
-                     "出力枯渇+%u (最小余裕 %s) | 出力未使用+%u | 欠落補完+%u | µframe異常 in+%u out+%u | "
-                     "転送失敗 in+%u out+%u | 再投入失敗+%u | フィルタ再始動+%u | クロック最大ずれ %ld µs | 完了遅延最大 %d ms\n",
+        fprintf(log, "[%s t=%.0fs] 1 s summary: resync IN+%u OUT+%u rearm+%u | capture starve+%u (min margin %s) | "
+                     "output starve+%u (min margin %s) | output idle+%u | gaps filled+%u | uframe errors in+%u out+%u | "
+                     "transfer errors in+%u out+%u | requeue failures+%u | filter restarts+%u | max clock error %ld us | max completion delay %d ms\n",
                 wall, SessionSeconds(mach_absolute_time()),
                 cur.resyncIn - prev->resyncIn, cur.resyncOut - prev->resyncOut, cur.rearms - prev->rearms,
                 cur.inStarve - prev->inStarve, inM, cur.outStarve - prev->outStarve, outM,
@@ -1723,8 +1728,8 @@ static void *MonitorThread(void *arg)
         struct tm tmv;
         localtime_r(&now, &tmv);
         strftime(wall, sizeof(wall), "%Y-%m-%d %H:%M:%S", &tmv);
-        fprintf(log, "=== %s 開始 %d Hz  uframes=%d nbuf=%d in_nbuf=%d  lead=%u フレーム  "
-                     "セーフティ in=%u out=%u ===\n",
+        fprintf(log, "=== %s start %d Hz  uframes=%d nbuf=%d in_nbuf=%d  lead=%u frames  "
+                     "safety in=%u out=%u ===\n",
                 wall, g.rate, gUframes, gNbuf, gNbufIn, g.leadFrames,
                 A8DJ_UsbSafetyOffsetFrames(g.rate, 1), A8DJ_UsbSafetyOffsetFrames(g.rate, 0));
         fflush(log);
@@ -1739,7 +1744,7 @@ static void *MonitorThread(void *arg)
         MonitorTick(log, &prev);
     }
     if (log) {
-        fprintf(log, "=== 停止 t=%.0fs  resync IN=%u OUT=%u  クロック最大ずれ %ld µs  完了遅延最大 %d ms ===\n",
+        fprintf(log, "=== stop t=%.0fs  resync IN=%u OUT=%u  max clock error %ld us  max completion delay %d ms ===\n",
                 SessionSeconds(mach_absolute_time()), g.resyncsIn, g.resyncsOut,
                 g.clockErrMaxUs, g.cbLateMaxMs);
         fclose(log);
@@ -1980,6 +1985,7 @@ static void ApplyKey(const char *line)
     else if (sscanf(line, " hw_latency_in_us = %d", &v) == 1)  gHwLatencyInUs = ClampUs(v);
     else if (sscanf(line, " hw_latency_out_us = %d", &v) == 1) gHwLatencyOutUs = ClampUs(v);
     else if (sscanf(line, " in_nbuf = %d", &v) == 1 && v >= 2 && v <= NBUF_MAX) gInNbufKey = v;
+    else if (sscanf(line, " link_alt = %d", &v) == 1 && (v == 0 || v == 1)) gLinkAltKey = v;
 }
 
 static void LoadConfig(void)
@@ -1990,6 +1996,7 @@ static void LoadConfig(void)
     gInMarginUs = 500; gOutMarginUs = 0;
     gHwLatencyInUs = gHwLatencyOutUs = 0;
     gInNbufKey = -1;
+    gLinkAltKey = -1;
     gConfigStamp = CurrentConfigStamp();
     if (gConfigStamp.which < 0) return;
     FILE *f = fopen(kConfigPaths[gConfigStamp.which], "r");

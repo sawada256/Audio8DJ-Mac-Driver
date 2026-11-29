@@ -1,6 +1,6 @@
 # hn Audio 8 DJ
 
-[Deutsch](README.md) · [日本語 (upstream)](README.ja.md) · [Hardware test](docs/hardware-test.md)
+[Deutsch](README.md) · [Japanese (upstream original)](README.ja.md) · [Hardware test](docs/hardware-test.md)
 
 Unofficial audio and MIDI driver for the Native Instruments **Audio 8 DJ** on macOS 11 Big Sur through current macOS, Intel and Apple Silicon. Built for DJing with Traktor (timecode vinyl / DVS) and producing (Traktor, Bitwig, Ableton …). Not an official Native Instruments product.
 

@@ -70,7 +70,7 @@ def main():
         copy(ROOT / 'packaging' / name, STAGE / name)
     copy(ROOT / 'scripts/set-latency.sh', STAGE / 'set-latency.command')
     copy(ROOT / 'tools/a8dj-watch.sh', STAGE / 'watch-status.command')
-    for name in ('README.md', 'README.en.md', 'README.ja.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'CHANGELOG.md'):
+    for name in ('README.md', 'README.en.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'CHANGELOG.md'):
         copy(ROOT / name, STAGE / name)
     copy(ROOT / 'docs', STAGE / 'docs')
     copy(ROOT / 'firmware/README.md', STAGE / 'firmware/README.md')
@@ -112,21 +112,14 @@ def main():
         '--ownership', 'recommended', '--filter', r'\.DS_Store$', component)
     resources = workspace / 'resources'
     resources.mkdir()
-    (resources / 'ReadMe.html').write_text('''<!doctype html><html lang="de"><meta charset="utf-8">
+    (resources / 'ReadMe.html').write_text('''<!doctype html><html lang="en"><meta charset="utf-8">
 <h1>hn Audio 8 DJ</h1>
-<p><strong>Achtung:</strong> Andere Audio-8-DJ-Treiber (sawada256 Audio8DJ-Mac-Driver, OpenA8DJ) werden bei der Installation gesichert und entfernt, weil nur ein Treiber das Gerät bedienen kann. Mit „Installieren“ stimmst du dem zu. Die Sicherung liegt unter /Library/Application Support/hnAudio8DJ/Backups.</p>
-<p><strong>Note:</strong> Other Audio 8 DJ drivers (sawada256 Audio8DJ-Mac-Driver, OpenA8DJ) are backed up and removed during installation, because only one driver can drive the device. Clicking Install confirms this.</p>
-<h2>日本語</h2>
-<p>Audio 8 DJ用の非公式オーディオ・MIDIドライバー。macOS 11以降。</p>
-<p>DAWを終了してください。導入時にMac全体の音声が一時停止します。再ビルド不要です。</p>
-<p>MIDIはログインユーザーのバックグラウンドエージェントを使用します。必要に応じてシステム設定のログイン項目で実行を許可してください。</p>
-<p>Developer ID署名・Apple公証はありません。同梱ファームウェアはMIT対象外です。</p>
-<h2>English</h2>
+<p><strong>Note:</strong> Other Audio 8 DJ drivers (sawada256 Audio8DJ-Mac-Driver, OpenA8DJ) are backed up and removed during installation, because only one driver can drive the device. Clicking Install confirms this. The backup is kept in /Library/Application Support/hnAudio8DJ/Backups.</p>
 <p>Unofficial audio/MIDI driver for Audio 8 DJ, targeting macOS 11 or later.</p>
 <p>Quit your DAW first; installation briefly interrupts system audio. No rebuilding required.</p>
 <p>MIDI uses a per-user background agent. Allow background activity in System Settings if required.</p>
 <p>No Developer ID signature or Apple notarization. Bundled firmware is excluded from MIT.</p>
-<p>削除 / Uninstall:</p>
+<p>Uninstall:</p>
 <pre>sudo bash '/Library/Application Support/hnAudio8DJ/manage.sh' uninstall</pre>
 </html>''')
     # Include both the original-code license and the firmware exclusion in UI.

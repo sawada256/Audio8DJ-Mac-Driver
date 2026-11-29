@@ -131,9 +131,9 @@ void A8DJ_MidiWake(void)
 const char *A8DJ_MidiStatus(void)
 {
     static _Thread_local char buf[128];
-    snprintf(buf, sizeof(buf), "%s%s  (a8dj-midid が仮想ポートを作ります)",
-             (gToHostFd >= 0 && gThreadValid) ? "FIFO ok" : "FIFO 失敗",
-             gDropped ? " 取りこぼしあり" : "");
+    snprintf(buf, sizeof(buf), "%s%s  (a8dj-midid creates the virtual ports)",
+             (gToHostFd >= 0 && gThreadValid) ? "FIFO ok" : "FIFO failed",
+             gDropped ? " bytes dropped" : "");
     return buf;
 }
 

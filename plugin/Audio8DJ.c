@@ -678,6 +678,11 @@ static CFDictionaryRef CopyStatusDict(void)
     PutNumber(d, CFSTR("nbuf"), st.nbuf);
     PutNumber(d, CFSTR("inNbuf"), st.inNbuf);
     PutNumber(d, CFSTR("linkAlt"), st.linkAlt);
+    PutNumber(d, CFSTR("ep1Packets"), st.ep1Packets);
+    PutNumber(d, CFSTR("ep1LastCmd"), st.ep1LastCmd);
+    PutNumber(d, CFSTR("ep1LastResult"), st.ep1LastResult);
+    PutNumber(d, CFSTR("midiIn"), st.midiIn);
+    PutNumber(d, CFSTR("midiOut"), st.midiOut);
     PutNumber(d, CFSTR("inMarginUs"), st.inMarginUs);
     PutNumber(d, CFSTR("outMarginUs"), st.outMarginUs);
     PutNumber(d, CFSTR("hwLatencyInUs"), st.hwLatencyInUs);

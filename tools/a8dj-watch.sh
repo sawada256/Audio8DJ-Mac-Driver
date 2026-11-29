@@ -10,14 +10,14 @@
 #   resync / submitFail / rearm   an isochronous transfer missed its bus frame.
 #                                 Leaves a gap of a few ms in both directions.
 #                                 Cure: a deeper queue (./set-latency.sh mid).
-#   録音先読み                     CoreAudio read capture frames that had not
+#   capture starve                CoreAudio read capture frames that had not
 #                                 arrived. Cure: a larger input safety offset.
-#   出力枯渇                       the engine sent frames CoreAudio had not
+#   output starve                 the engine sent frames CoreAudio had not
 #                                 written. Cure: a larger output safety offset.
-#   転送失敗 / µframe異常 / 端数    the bus or the device did not deliver. This
+#   transfer/uframe errors, short the bus or the device did not deliver. This
 #                                 is the one that would point at power or
 #                                 cabling rather than at the driver.
-#   クロック補正                   normal. It ticks a couple of times a second
+#   clock corrections             normal. It ticks a couple of times a second
 #                                 for as long as the stream runs.
 #
 # If you hear a click and nothing here moves, the glitch is not in the data
@@ -27,18 +27,18 @@ set -u
 STATUS=/tmp/a8dj-status.txt
 prev=""
 
-echo "監視中です。ノイズが聞こえたらその時刻を控えてください。Ctrl-C で終了。"
-echo "(クロック補正だけが増えるのは正常です)"
+echo "Watching. Note the time whenever you hear noise. Ctrl-C to stop."
+echo "(only the clock corrections rising is normal)"
 echo
 
 while :; do
 	if [ -r "$STATUS" ]; then
 		# Everything except the clock-correction count, which always moves.
-		now=$(grep -E '^resync=|^USB:|^出力枯渇|^録音先読み' "$STATUS" \
-		      | sed 's/クロック補正=[0-9]* 回//')
+		now=$(grep -E '^resync=|^USB:|^output starve|^capture starve' "$STATUS" \
+		      | sed 's/clock corrections=[0-9]*//')
 		if [ "$now" != "$prev" ]; then
 			if [ -n "$prev" ]; then
-				echo "--- $(date '+%H:%M:%S') 変化 ---"
+				echo "--- $(date '+%H:%M:%S') changed ---"
 				echo "$now"
 				echo
 			fi

@@ -29,9 +29,9 @@ struct ConfigFileTest {
         precondition(ConfigFile.profile("nope") == nil)
 
         let output = """
-        遅延:
-          ハードウェア経路 (出力サンプル時刻→入力サンプル時刻): 101 フレーム = 2.104 ms (相関 0.99)
-          アプリから見た往復遅延 ≈ 322 フレーム = 6.71 ms
+        latency:
+          hardware path (output sample time -> input sample time): 101 frames = 2.104 ms (correlation 0.99)
+          round trip as seen by apps ~ 322 frames = 6.71 ms
         """
         let hw = ConfigFile.hwLatencyUs(fromLoopbackOutput: output)
         precondition(hw?.inUs == 1052 && hw?.outUs == 1052)

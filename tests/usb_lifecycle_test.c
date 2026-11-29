@@ -477,11 +477,11 @@ static void TestDiagnostics(void)
     char text[4096] = {0};
     rewind(log);
     fread(text, 1, sizeof(text) - 1, log);
-    assert(strstr(text, "resync IN : 予定フレームを 3 ms 過ぎていた  欠落 7.000 ms"));
-    assert(strstr(text, "クロックずれ +960 µs"));
+    assert(strstr(text, "resync IN : 3 ms past the planned frame  gap 7.000 ms"));
+    assert(strstr(text, "clock error +960 us"));
     assert(strstr(text, "resync IN+1 OUT+0"));
-    assert(strstr(text, "録音先読み+1 (最小余裕 -50)"));
-    assert(strstr(text, "完了遅延最大 5 ms"));
+    assert(strstr(text, "capture starve+1 (min margin -50)"));
+    assert(strstr(text, "max completion delay 5 ms"));
 
     // More events than the ring holds: the overflow is reported, not replayed.
     for (int i = 0; i < 70; i++) PushEvent(EV_RESYNC_OUT, 1, 8, 0);
@@ -490,7 +490,7 @@ static void TestDiagnostics(void)
     memset(text, 0, sizeof(text));
     fseek(log, before, SEEK_SET);
     fread(text, 1, sizeof(text) - 1, log);
-    assert(strstr(text, "イベント 6 件を取りこぼし"));
+    assert(strstr(text, "6 events lost"));
     fclose(log);
     ResetSession();
 }
@@ -846,6 +846,28 @@ static void TestPipesPerAltSetting(void)
     assert(st.linkAlt == -1);                        // no idle link
 }
 
+// Diagnostics for the EP1 path, and a config override for the idle alt setting.
+static void TestEp1Diagnostics(void)
+{
+    FakeLinkUp();
+    unsigned pkts = g.midiPkts;
+    const uint8_t reply[] = { EP1_CMD_READ_IO, 0, 2, 3, 1, 2, 0 };
+    memcpy(g.midiRx, reply, sizeof(reply));
+    MidiRxComplete(NULL, kIOReturnSuccess, (void *)(uintptr_t)sizeof(reply));
+    MidiRxComplete(NULL, kIOReturnNotResponding, NULL);
+    A8DJ_Stats st;
+    A8DJ_UsbGetStats(&st);
+    assert(st.ep1Packets == pkts + 1 && st.ep1LastCmd == EP1_CMD_READ_IO);
+    assert(st.ep1LastResult == (int)kIOReturnNotResponding);
+    LoadConfig();
+    assert(gLinkAltKey == -1);
+    ApplyKey("link_alt=1\n");
+    assert(gLinkAltKey == 1);
+    ApplyKey("link_alt=7\n");
+    assert(gLinkAltKey == 1);                        // out of range ignored
+    LoadConfig();
+}
+
 static void TestDefaultIsFast(void)
 {
     // No config file: the engine must come up on the measured fast profile.
@@ -908,5 +930,6 @@ int main(int argc, char **argv)
     TestLinkBackoff();
     TestConfigComments();
     TestPipesPerAltSetting();
+    TestEp1Diagnostics();
     puts("PASS: startup cancellation, stale/quarantined buffers, MIDI ownership, audio bounds, coherent clock, IN loss/gaps, graded resync and recovery, clock filter, capture past end, conversion, diagnostics, signed margins, idle output, default fast profile, MIDI and control without streaming, link handover");
 }

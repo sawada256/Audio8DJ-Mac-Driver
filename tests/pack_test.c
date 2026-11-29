@@ -33,9 +33,9 @@ int main(void){
         uint8_t out[32]; Encode(out,s);
         char got[65]; for(int k=0;k<32;k++) sprintf(got+k*2,"%02x",out[k]);
         int ok=!strcmp(got,vs[i].hex);
-        printf("vec%u ch0=%8d ch1=%8d : %s\n",i,vs[i].ch0,vs[i].ch1,ok?"一致":"不一致");
-        if(!ok){ printf("  期待 %s\n  実際 %s\n",vs[i].hex,got); bad++; }
+        printf("vec%u ch0=%8d ch1=%8d : %s\n",i,vs[i].ch0,vs[i].ch1,ok?"match":"MISMATCH");
+        if(!ok){ printf("  expected %s\n  actual   %s\n",vs[i].hex,got); bad++; }
     }
-    printf(bad?"\n=> 符号化に誤りあり\n":"\n=> 符号化は純正と完全一致\n");
+    printf(bad?"\n=> encoder MISMATCH\n":"\n=> encoder is bit-exact with the genuine driver\n");
     return bad;
 }

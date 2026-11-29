@@ -181,9 +181,9 @@ void A8DJ_UsbLinkUp(void)
     if (!LinkMayTry(now)) return;
     // ponytail: alt 0 confirmed to carry EP1 (descriptor), but Linux always
     // runs on alt 1; fall back to it if the firmware stays silent on alt 0.
-    g.linkAlt = 0;
-    int rc = OpenInterface(0);
-    if (rc == -2) {
+    g.linkAlt = gLinkAltKey >= 0 ? gLinkAltKey : 0;
+    int rc = OpenInterface(g.linkAlt);
+    if (rc == -2 && g.linkAlt == 0) {
         CloseInterface();
         g.linkAlt = 1;
         rc = OpenInterface(1);
@@ -320,6 +320,8 @@ void A8DJ_UsbGetStats(A8DJ_Stats *out)
     *out = (A8DJ_Stats){
         .streaming = g.running, .midi = g.running || g.linkUp,
         .linkAlt = g.linkUp ? g.linkAlt : -1,
+        .ep1Packets = g.midiPkts, .ep1LastCmd = g.ep1LastCmd, .ep1LastResult = g.ep1LastResult,
+        .midiIn = g.midiIn, .midiOut = g.midiOut,
         .resyncsIn = g.resyncsIn, .resyncsOut = g.resyncsOut,
         .inStarve = g.inStarve, .outStarve = g.outStarve,
         .midiSendFails = g.midiSendFails, .midiLost = g.midiLost,

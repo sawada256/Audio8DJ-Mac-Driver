@@ -7,7 +7,7 @@ if [ ! -f "$manager" ]; then
     manager="$PWD/payload/Library/Application Support/hnAudio8DJ/manage.sh"
 fi
 if [ ! -f "$manager" ]; then
-    echo 'アンインストーラーがありません。配布ZIPを展開して実行してください。' >&2; exit 1
+    echo 'Uninstaller not found. Run this from the extracted release ZIP.' >&2; exit 1
 fi
 case "${1:-}" in
     --dry-run) exec /bin/bash "$manager" --dry-run ;;

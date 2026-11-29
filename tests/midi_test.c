@@ -68,11 +68,11 @@ static const uint8_t kInterleavedExpect[] = { 0xF8, 0x90, 0x3C, 0x40 };
 static int Check(const char *name, const uint8_t *want, int wantLen)
 {
     int ok = (gEmittedLen == wantLen) && !memcmp(gEmitted, want, (size_t)wantLen);
-    printf("%-28s : %s", name, ok ? "一致" : "不一致");
+    printf("%-28s : %s", name, ok ? "match" : "MISMATCH");
     if (!ok) {
-        printf("\n  期待:");
+        printf("\n  expected:");
         for (int i = 0; i < wantLen; i++) printf(" %02X", want[i]);
-        printf("\n  実際:");
+        printf("\n  actual:  ");
         for (int i = 0; i < gEmittedLen; i++) printf(" %02X", gEmitted[i]);
     }
     printf("\n");
@@ -88,30 +88,30 @@ int main(void)
     Reset();
     for (size_t i = 0; i < sizeof(kLoopback)/sizeof(kLoopback[0]); i++)
         ParseBytes(kLoopback[i].b, kLoopback[i].len);
-    ok &= Check("実機ループバック(分割あり)", kLoopbackExpect, (int)sizeof(kLoopbackExpect));
+    ok &= Check("hardware loopback (split)", kLoopbackExpect, (int)sizeof(kLoopbackExpect));
 
     Reset();
     for (size_t i = 0; i < sizeof(kKeyboard); i++) ParseBytes(&kKeyboard[i], 1);
-    ok &= Check("1バイトずつ(キーボード)", kKeyboard, (int)sizeof(kKeyboard));
+    ok &= Check("one byte at a time (keyboard)", kKeyboard, (int)sizeof(kKeyboard));
 
     Reset();
     ParseBytes(kRunning, (int)sizeof(kRunning));
-    ok &= Check("ランニングステータス展開", kRunningExpect, (int)sizeof(kRunningExpect));
+    ok &= Check("running status expansion", kRunningExpect, (int)sizeof(kRunningExpect));
 
     Reset();
     ParseBytes(kInterleaved, (int)sizeof(kInterleaved));
-    ok &= Check("リアルタイム割り込み", kInterleavedExpect, (int)sizeof(kInterleavedExpect));
+    ok &= Check("realtime interleaving", kInterleavedExpect, (int)sizeof(kInterleavedExpect));
 
     Reset();
     const uint8_t strayEnd[] = {0x90, 60, 0xf7, 100, 61, 100};
     ParseBytes(strayEnd, sizeof(strayEnd));
-    ok &= Check("F7で部分メッセージを破棄", strayEnd, 0);
+    ok &= Check("F7 drops partial message", strayEnd, 0);
     Reset();
     uint8_t sysex[MIDI_SYSEX_MAX * 2 + 17];
     memset(sysex, 0x23, sizeof(sysex));
     sysex[0] = 0xf0; sysex[sizeof(sysex) - 1] = 0xf7;
     for (size_t i = 0; i < sizeof(sysex); i++) ParseBytes(&sysex[i], 1);
-    ok &= Check("長いSysExを欠落なく分割", sysex, sizeof(sysex));
+    ok &= Check("long SysEx split without loss", sysex, sizeof(sysex));
     ok &= gEmitCount == 3;
 
     Reset();
@@ -121,7 +121,7 @@ int main(void)
         uint8_t byte = (uint8_t)(random >> 24);
         ParseBytes(&byte, 1);
     }
-    printf("ランダム100万バイトの境界検査: 完了\n");
-    printf("\n=> MIDI パーサは %s\n", ok ? "全ケース一致" : "不一致あり");
+    printf("random 1 MB bounds check: done\n");
+    printf("\n=> MIDI parser: %s\n", ok ? "all cases match" : "MISMATCHES");
     return ok ? 0 : 1;
 }

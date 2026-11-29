@@ -207,8 +207,8 @@ static void Response(size_t from, size_t to, long lag)
     double ref = 0;
     for (int k = k1k - 2; k <= k1k + 2; k++) ref += sqrt(sxr[k] * sxr[k] + sxi[k] * sxi[k]) / pxx[k];
     ref /= 5;
-    printf("\n周波数特性 (1 kHz 基準, %d 区間平均, 帯域内平均):\n", segs);
-    printf("   周波数      利得     コヒーレンス\n");
+    printf("\nfrequency response (re 1 kHz, %d segments averaged, band average):\n", segs);
+    printf("   frequency   gain     coherence\n");
     static const double bands[] = { 20, 30, 50, 100, 200, 500, 1000, 2000, 4000, 6000, 8000, 10000,
                                     12000, 14000, 16000, 17000, 18000, 19000, 20000, 21000, 22000,
                                     23000, 30000, 40000, 44000 };
@@ -231,7 +231,7 @@ static void Response(size_t from, size_t to, long lag)
     // -3 dB point above 1 kHz.
     for (int k = k1k; k < N / 2; k++) {
         double mag = sqrt(sxr[k] * sxr[k] + sxi[k] * sxi[k]) / pxx[k];
-        if (20 * log10(mag / ref) < -3) { printf("  -3 dB 点: 約 %.0f Hz\n", k * binHz); break; }
+        if (20 * log10(mag / ref) < -3) { printf("  -3 dB point: about %.0f Hz\n", k * binHz); break; }
     }
     vDSP_destroy_fftsetup(fft);
     free(win); free(a); free(b); free(ar); free(ai); free(br); free(bi);
@@ -276,16 +276,16 @@ static void Dropouts(size_t from, size_t to, long lag)
             if (!inEvent) {
                 events++;
                 if (events <= 10)
-                    printf("  音切れ候補 t=%.3f s  レベル %+.1f dB  位相 %+.0f°\n",
+                    printf("  dropout candidate t=%.3f s  level %+.1f dB  phase %+.0f deg\n",
                            (double)(from + b * blk) / gRate, db, dp);
             }
         }
         inEvent = bad;
     }
-    printf("\n音切れ検査 (%.0f Hz 正弦波, %.1f 秒, 1 ms 単位):\n", F_SINE, (double)(nb * blk) / gRate);
-    printf("  乱れた区間: %d 回  最大レベル変化 %+.1f dB  最大位相変化 %+.0f°  未受信ブロック %d\n",
+    printf("\ndropout check (%.0f Hz sine, %.1f s, 1 ms blocks):\n", F_SINE, (double)(nb * blk) / gRate);
+    printf("  disturbed blocks: %d  max level change %+.1f dB  max phase change %+.0f deg  missing blocks %d\n",
            events, worstDb, worstPh, missingBlocks);
-    printf("  正弦波の利得 %.2f dB (送出 %.1f dBFS)\n", 20 * log10(ma), 20 * log10(gLevel));
+    printf("  sine gain %.2f dB (sent %.1f dBFS)\n", 20 * log10(ma), 20 * log10(gLevel));
     free(amp); free(ph); free(missing);
 }
 
@@ -310,7 +310,7 @@ int main(int argc, char **argv)
     gLevel = pow(10, levelDb / 20);
 
     gDev = FindDevice();
-    if (gDev == kAudioObjectUnknown) { fprintf(stderr, "Audio 8 DJ が見つかりません\n"); return 1; }
+    if (gDev == kAudioObjectUnknown) { fprintf(stderr, "hn Audio 8 DJ not found\n"); return 1; }
     AudioObjectPropertyAddress ra = { kAudioDevicePropertyNominalSampleRate,
         kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
     Float64 cur = 0; UInt32 sz = sizeof(cur);
@@ -322,7 +322,7 @@ int main(int argc, char **argv)
             sz = sizeof(cur);
             AudioObjectGetPropertyData(gDev, &ra, 0, NULL, &sz, &cur);
         }
-        if (cur != gRate) { fprintf(stderr, "サンプルレートを %.0f にできません\n", gRate); return 1; }
+        if (cur != gRate) { fprintf(stderr, "cannot set the sample rate to %.0f\n", gRate); return 1; }
     }
     AudioObjectPropertyAddress ba = { kAudioDevicePropertyBufferFrameSize,
         kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
@@ -344,13 +344,13 @@ int main(int argc, char **argv)
     UInt32 latOut = GetU32(kAudioDevicePropertyLatency, kAudioObjectPropertyScopeOutput);
     UInt32 safIn = GetU32(kAudioDevicePropertySafetyOffset, kAudioObjectPropertyScopeInput);
     UInt32 safOut = GetU32(kAudioDevicePropertySafetyOffset, kAudioObjectPropertyScopeOutput);
-    printf("Audio 8 DJ  %.0f Hz  バッファ %u  出力 %d-%d → 入力 %d-%d  %.0f 秒\n",
+    printf("hn Audio 8 DJ  %.0f Hz  buffer %u  out %d-%d -> in %d-%d  %.0f s\n",
            gRate, gBufferFrames, gOut + 1, gOut + 2, gIn + 1, gIn + 2, seconds);
-    printf("報告値: safety in=%u out=%u  latency in=%u out=%u\n", safIn, safOut, latIn, latOut);
+    printf("reported: safety in=%u out=%u  latency in=%u out=%u\n", safIn, safOut, latIn, latOut);
 
     AudioDeviceIOProcID proc = NULL;
     if (AudioDeviceCreateIOProcID(gDev, IOProc, NULL, &proc) || AudioDeviceStart(gDev, proc)) {
-        fprintf(stderr, "IO を開始できません\n");
+        fprintf(stderr, "cannot start IO\n");
         return 1;
     }
     while (!gDone) usleep(100000);
@@ -363,15 +363,15 @@ int main(int argc, char **argv)
         if (f) {
             for (size_t i = 0; i < gTotal; i++) { fwrite(&gRef[i], 4, 1, f); fwrite(&gRec[i], 4, 1, f); }
             fclose(f);
-            printf("生データ (float32, ref/rec インターリーブ): %s\n", wav);
+            printf("raw data (float32, ref/rec interleaved): %s\n", wav);
         }
     }
 
     float peak = 0;
     for (size_t i = 0; i < gTotal; i++) if (fabsf(gRec[i]) > peak) peak = fabsf(gRec[i]);
-    printf("入力ピーク %.1f dBFS%s\n", 20 * log10(peak + 1e-12),
-           peak > 0.89f ? "  ※クリップの恐れ。出力ボリュームを下げてください" :
-           peak < 0.01f ? "  ※信号がほぼ無い。配線とボリュームを確認してください" : "");
+    printf("input peak %.1f dBFS%s\n", 20 * log10(peak + 1e-12),
+           peak > 0.89f ? "  (may clip: lower the output volume)" :
+           peak < 0.01f ? "  (almost no signal: check cabling and volume)" : "");
 
     size_t c0 = (size_t)(T_SETTLE * gRate), c1 = (size_t)((T_SETTLE + T_CLICKS) * gRate);
     double corr = 0;
@@ -381,18 +381,18 @@ int main(int argc, char **argv)
         cross += (double)gRec2[(long)i + lag] * gRec2[(long)i + lag];
         e1 += (double)gRec[(long)i + lag] * gRec[(long)i + lag];
     }
-    printf("\n遅延:\n");
-    printf("  ハードウェア経路 (出力サンプル時刻→入力サンプル時刻): %ld フレーム = %.3f ms (相関 %.2f)\n",
+    printf("\nlatency:\n");
+    printf("  hardware path (output sample time -> input sample time): %ld frames = %.3f ms (correlation %.2f)\n",
            lag, lag / gRate * 1000, corr);
-    printf("  IOProc の出力時刻 - 入力時刻: %ld .. %ld フレーム\n", (long)gOutInGapMin, (long)gOutInGapMax);
+    printf("  IOProc output time - input time: %ld .. %ld frames\n", (long)gOutInGapMin, (long)gOutInGapMax);
     long app = lag + (long)gOutInGapMax;
-    printf("  アプリから見た往復遅延 ≈ %ld フレーム = %.2f ms\n", app, app / gRate * 1000);
-    printf("  (報告値の合計 = safety %u + %u + latency %u + %u + バッファ 2×%u = %u フレーム)\n",
+    printf("  round trip as seen by apps ~ %ld frames = %.2f ms\n", app, app / gRate * 1000);
+    printf("  (sum of reported values = safety %u + %u + latency %u + %u + buffer 2x%u = %u frames)\n",
            safIn, safOut, latIn, latOut, gBufferFrames,
            safIn + safOut + latIn + latOut + 2 * gBufferFrames);
-    printf("  入力 %d と %d のレベル比 %.1f dB (同じ信号を送っているので 0 dB 付近が正常)\n",
+    printf("  level ratio of inputs %d and %d: %.1f dB (same signal on both, about 0 dB is normal)\n",
            gIn + 2, gIn + 1, 10 * log10((cross + 1e-20) / (e1 + 1e-20)));
-    printf("IO サイクル %ld  時刻の飛び %ld  CoreAudio 過負荷 %ld\n",
+    printf("IO cycles %ld  time jumps %ld  CoreAudio overloads %ld\n",
            (long)gCycles, (long)gTimeJumps, (long)gOverloads);
 
     size_t n0 = c1, n1 = c1 + (size_t)(T_NOISE * gRate);

@@ -63,9 +63,9 @@ remove_conflicts() {
     fi
     while IFS= read -r path; do
         [ -e "$ROOT$path" ] && rm -rf "$ROOT$path"
-        echo "entfernt / removed: $path"
+        echo "removed: $path"
     done <<<"$found"
-    echo "Sicherung / backup: $backup"
+    echo "backup: $backup"
 }
 console_account() {
     CONSOLE_USER=$(stat -f '%Su' /dev/console)
@@ -100,7 +100,7 @@ prepare() {
     fi
     stop_agent
     remove_conflicts
-    echo "バックアップ先: $backup"
+    echo "backup: $backup"
 }
 activate() {
     chown -R root:wheel "$DRIVER" "$APP"
@@ -121,11 +121,11 @@ activate() {
         done
         if [ "$registered" -ne 1 ]; then
             printf '%s\n' "$detail" >&2
-            echo 'MIDIの即時起動に失敗しました。ログアウトして再ログインしてください。 / MIDI could not start; log out and back in.' >&2
+            echo 'MIDI could not start; log out and back in.' >&2
         fi
     fi
-    echo 'インストール完了。音声は接続・ファーム準備後に表示されます。'
-    echo 'MIDIエージェントはログイン時にも起動します。'
+    echo 'Installed. The audio device appears once the Audio 8 DJ is connected and its firmware is loaded.'
+    echo 'The MIDI agent also starts at login.'
 }
 uninstall() {
     stop_agent
@@ -138,17 +138,17 @@ uninstall() {
     rm -f "$AGENT" "$BINARY" "${TOOLS[@]}" "$SUPPORT/manage.sh" "$SUPPORT/README.txt"
     pkgutil --forget de.hn-worx.a8dj.installer >/dev/null 2>&1 || true
     killall coreaudiod 2>/dev/null || true
-    echo 'Audio 8 DJドライバーとMIDIエージェントを削除しました。'
-    echo 'レイテンシ設定とBackupsフォルダは保持しました。他のログイン中ユーザーはログアウトしてください。'
+    echo 'Removed the hn Audio 8 DJ driver, MIDI agent, tools and app.'
+    echo 'Latency settings and the Backups folder were kept. Other logged-in users should log out.'
 }
 case "${1:-}" in
     --dry-run)
-        echo "対象: $DRIVER"
-        echo "対象: $BINARY"
-        echo "対象: $AGENT"
-        echo "補助ファイルとバックアップ: $SUPPORT"
-        echo '音声サービスを再起動し、ログインユーザーのMIDIエージェントを起動します。'
-        conflicts | sed 's/^/entfernt (Konflikt) \/ removed (conflict): /'
+        echo "target: $DRIVER"
+        echo "target: $BINARY"
+        echo "target: $AGENT"
+        echo "support files and backups: $SUPPORT"
+        echo 'Restarts the audio service and starts the MIDI agent for the logged-in user.'
+        conflicts | sed 's/^/removed (conflict): /'
         exit 0 ;;
     list-conflicts)
         [ -n "$ROOT" ] || console_account
@@ -159,7 +159,7 @@ case "${1:-}" in
     *) echo 'Usage: manage.sh prepare|activate|uninstall|list-conflicts|remove-conflicts|--dry-run' >&2; exit 2 ;;
 esac
 if [ "$(id -u)" -ne 0 ]; then
-    echo '管理者権限が必要です。' >&2
+    echo 'Administrator privileges are required.' >&2
     exit 1
 fi
 console_account

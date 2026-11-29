@@ -82,10 +82,10 @@ enum ConfigFile {
         try render(config, preserving: original).write(toFile: path, atomically: true, encoding: .utf8)
     }
 
-    /// The converter/FIFO part of a8dj-loopback's round trip ("ハードウェア経路 … = X ms"),
+    /// The converter/FIFO part of a8dj-loopback's round trip ("hardware path ... = X ms"),
     /// split evenly between input and output since one cable cannot tell them apart.
     static func hwLatencyUs(fromLoopbackOutput output: String) -> (inUs: Int, outUs: Int)? {
-        for line in output.split(separator: "\n") where line.contains("ハードウェア経路") {
+        for line in output.split(separator: "\n") where line.contains("hardware path") {
             guard let eq = line.range(of: "= "), let ms = line.range(of: " ms", range: eq.upperBound..<line.endIndex),
                   let value = Double(line[eq.upperBound..<ms.lowerBound]) else { continue }
             let half = Int((value * 1000 / 2).rounded())

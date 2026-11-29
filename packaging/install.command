@@ -7,7 +7,7 @@ case "${1:-}" in
     *) echo 'Usage: bash install.command [--dry-run]' >&2; exit 2 ;;
 esac
 if [ ! -f SHA256SUMS ] || [ ! -d payload ]; then
-    echo '配布ZIPをすべて展開したフォルダで実行してください（スクリプトだけでは導入できません）。' >&2
+    echo 'Run this from the fully extracted release ZIP (the script alone cannot install).' >&2
     exit 1
 fi
 shasum -a 256 -c SHA256SUMS
@@ -16,7 +16,7 @@ for required in \
     'payload/usr/local/bin/a8dj-midid' \
     'payload/Library/LaunchAgents/de.hn-worx.a8dj.midid.plist' \
     'payload/Library/Application Support/hnAudio8DJ/manage.sh'; do
-    [ -f "$required" ] || { echo "不足: $required" >&2; exit 1; }
+    [ -f "$required" ] || { echo "missing: $required" >&2; exit 1; }
 done
 codesign --verify --strict 'payload/Library/Audio/Plug-Ins/HAL/hnAudio8DJ.driver'
 codesign --verify --strict payload/usr/local/bin/a8dj-midid
@@ -26,20 +26,19 @@ if [ "${1:-}" = --dry-run ]; then
 fi
 major=$(sw_vers -productVersion | cut -d. -f1)
 if [ "$major" -lt 11 ]; then
-    echo 'macOS 11以降が必要です。' >&2; exit 1
+    echo 'macOS 11 or later is required.' >&2; exit 1
 fi
-case "$(uname -m)" in arm64|x86_64) ;; *) echo '未対応のCPUです。' >&2; exit 1 ;; esac
-echo 'Audio 8 DJの音声・MIDIをインストールします。Mac全体の音声が一時停止します。'
+case "$(uname -m)" in arm64|x86_64) ;; *) echo 'Unsupported CPU.' >&2; exit 1 ;; esac
+echo 'Installing hn Audio 8 DJ audio and MIDI. System audio will pause briefly.'
 if [ "$(id -u)" -ne 0 ]; then
     exec sudo /bin/bash "$PWD/install.command"
 fi
 found=$(bash 'payload/Library/Application Support/hnAudio8DJ/manage.sh' list-conflicts)
 if [ -n "$found" ]; then
-    echo 'Andere Audio-8-DJ-Treiber gefunden (nur einer kann das Gerät bedienen):'
-    echo 'Other Audio 8 DJ drivers found (only one can drive the device):'
+    echo 'Other Audio 8 DJ drivers found (only one driver can drive the device):'
     printf '%s\n' "$found" | sed 's/^/  /'
-    read -r -p 'Entfernen (mit Sicherung) und fortfahren? / Remove (backed up) and continue? [y/N] ' answer
-    case "$answer" in y|Y|j|J) ;; *) echo 'Abgebrochen. / Cancelled.'; exit 1 ;; esac
+    read -r -p 'Remove them (with a backup) and continue? [y/N] ' answer
+    case "$answer" in y|Y) ;; *) echo 'Cancelled.'; exit 1 ;; esac
 fi
 bash 'payload/Library/Application Support/hnAudio8DJ/manage.sh' prepare
 for destination in \

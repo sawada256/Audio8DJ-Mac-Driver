@@ -117,20 +117,20 @@ int main(int argc, char **argv)
 
     OSStatus e = MIDIClientCreate(CFSTR("hn Audio 8 DJ"), NULL, NULL, &gClient);
     if (e != noErr) {
-        fprintf(stderr, "MIDIClientCreate 失敗: %d\n", (int)e);
+        fprintf(stderr, "MIDIClientCreate failed: %d\n", (int)e);
         return 1;
     }
     e = MIDISourceCreate(gClient, CFSTR("hn Audio 8 DJ MIDI In"), &gSource);
-    if (e != noErr) fprintf(stderr, "MIDISourceCreate 失敗: %d\n", (int)e);
+    if (e != noErr) fprintf(stderr, "MIDISourceCreate failed: %d\n", (int)e);
     e = MIDIDestinationCreate(gClient, CFSTR("hn Audio 8 DJ MIDI Out"),
                               DestReadProc, NULL, &gDest);
-    if (e != noErr) fprintf(stderr, "MIDIDestinationCreate 失敗: %d\n", (int)e);
+    if (e != noErr) fprintf(stderr, "MIDIDestinationCreate failed: %d\n", (int)e);
     if (!gSource && !gDest) return 1;
 
     ParserReset();
-    printf("Audio 8 DJ MIDI エージェント起動\n");
-    printf("  仮想ポート : hn Audio 8 DJ MIDI In / hn Audio 8 DJ MIDI Out\n");
-    printf("  FIFO       : %s (受信) / %s (送信)\n", FIFO_TO_HOST, FIFO_TO_DEV);
+    printf("hn Audio 8 DJ MIDI agent started\n");
+    printf("  virtual ports : hn Audio 8 DJ MIDI In / hn Audio 8 DJ MIDI Out\n");
+    printf("  FIFO          : %s (receive) / %s (send)\n", FIFO_TO_HOST, FIFO_TO_DEV);
     fflush(stdout);
 
     // CoreMIDI callbacks enqueue whole packets. This ordinary thread retries
@@ -167,7 +167,7 @@ int main(int argc, char **argv)
         } else if (n < 0 && errno != EAGAIN && errno != EINTR) break;
     }
 
-    printf("\n終了 (受信 %lu バイト / 送信 %lu バイト / 送信欠落 %lu パケット)\n",
+    printf("\nexit (received %lu bytes / sent %lu bytes / send drops %lu packets)\n",
            gInBytes, (unsigned long)gOutBytes, (unsigned long)gDroppedPackets);
     if (gSource) MIDIEndpointDispose(gSource);
     if (gDest)   MIDIEndpointDispose(gDest);

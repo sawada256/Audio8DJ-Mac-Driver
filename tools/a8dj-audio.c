@@ -57,26 +57,26 @@ static void ReportChannels(AudioObjectID dev, AudioObjectPropertyScope scope, co
                                      kAudioObjectPropertyElementMain };
     UInt32 size = 0;
     if (AudioObjectGetPropertyDataSize(dev, &a, 0, NULL, &size) != noErr || size == 0) {
-        printf("  %-8s : (取得不可)\n", label);
+        printf("  %-8s : (unavailable)\n", label);
         return;
     }
     unsigned char storage[4096];
     if (size > sizeof(storage)) size = sizeof(storage);
     if (AudioObjectGetPropertyData(dev, &a, 0, NULL, &size, storage) != noErr) {
-        printf("  %-8s : (取得失敗)\n", label);
+        printf("  %-8s : (read failed)\n", label);
         return;
     }
     AudioBufferList *bl = (AudioBufferList *)storage;
     UInt32 ch = 0;
     for (UInt32 i = 0; i < bl->mNumberBuffers; i++) ch += bl->mBuffers[i].mNumberChannels;
-    printf("  %-8s : %u ch (%u バッファ)\n", label, ch, bl->mNumberBuffers);
+    printf("  %-8s : %u ch (%u buffers)\n", label, ch, bl->mNumberBuffers);
 }
 
 int main(void)
 {
     AudioObjectID dev = FindDevice("hnAudio8DJ:0");
     if (dev == kAudioObjectUnknown) {
-        fprintf(stderr, "hnAudio8DJ:0 が CoreAudio に見つかりません。\n");
+        fprintf(stderr, "hnAudio8DJ:0 not found in CoreAudio.\n");
         return 2;
     }
     printf("AudioObjectID : %u\n", dev);
@@ -89,7 +89,7 @@ int main(void)
         char buf[256];
         CFStringGetCString(name, buf, sizeof(buf), kCFStringEncodingUTF8);
         CFRelease(name);
-        printf("名前          : %s\n", buf);
+        printf("name          : %s\n", buf);
     }
 
     Float64 rate = 0; s = sizeof(rate);
@@ -97,24 +97,24 @@ int main(void)
                                       kAudioObjectPropertyScopeGlobal,
                                       kAudioObjectPropertyElementMain };
     AudioObjectGetPropertyData(dev, &ra, 0, NULL, &s, &rate);
-    printf("サンプルレート: %.0f Hz\n", rate);
-    printf("動作中        : %u\n", U32(dev, kAudioDevicePropertyDeviceIsRunning,
+    printf("sample rate   : %.0f Hz\n", rate);
+    printf("running       : %u\n", U32(dev, kAudioDevicePropertyDeviceIsRunning,
                                        kAudioObjectPropertyScopeGlobal));
 
-    printf("\nチャンネル構成:\n");
-    ReportChannels(dev, kAudioObjectPropertyScopeInput,  "入力");
-    ReportChannels(dev, kAudioObjectPropertyScopeOutput, "出力");
+    printf("\nchannels:\n");
+    ReportChannels(dev, kAudioObjectPropertyScopeInput,  "input");
+    ReportChannels(dev, kAudioObjectPropertyScopeOutput, "output");
 
-    printf("\nタイミング (フレーム):\n");
-    printf("  入力 latency      : %u\n", U32(dev, kAudioDevicePropertyLatency,
+    printf("\ntiming (frames):\n");
+    printf("  input latency      : %u\n", U32(dev, kAudioDevicePropertyLatency,
                                              kAudioObjectPropertyScopeInput));
-    printf("  出力 latency      : %u\n", U32(dev, kAudioDevicePropertyLatency,
+    printf("  output latency     : %u\n", U32(dev, kAudioDevicePropertyLatency,
                                              kAudioObjectPropertyScopeOutput));
-    printf("  入力 safetyOffset : %u\n", U32(dev, kAudioDevicePropertySafetyOffset,
+    printf("  input safetyOffset : %u\n", U32(dev, kAudioDevicePropertySafetyOffset,
                                              kAudioObjectPropertyScopeInput));
-    printf("  出力 safetyOffset : %u\n", U32(dev, kAudioDevicePropertySafetyOffset,
+    printf("  output safetyOffset: %u\n", U32(dev, kAudioDevicePropertySafetyOffset,
                                              kAudioObjectPropertyScopeOutput));
-    printf("  バッファフレーム  : %u\n", U32(dev, kAudioDevicePropertyBufferFrameSize,
+    printf("  buffer frames      : %u\n", U32(dev, kAudioDevicePropertyBufferFrameSize,
                                              kAudioObjectPropertyScopeGlobal));
     return 0;
 }
