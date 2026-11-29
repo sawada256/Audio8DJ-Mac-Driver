@@ -8,6 +8,7 @@ static FILE *TestStatusOpen(const char *path) { (void)path; return tmpfile(); }
 static FILE *TestLogOpen(const char *path, off_t max) { (void)path; (void)max; return tmpfile(); }
 #define A8DJ_LOG_OPEN TestLogOpen
 #define fopen TestOpen
+#define A8DJ_CONFIG_PATHS { "/nonexistent/a8dj-test.conf" }
 #include "../plugin/usb_engine.c"
 #undef fopen
 
@@ -534,6 +535,17 @@ static void TestMargins(void)
     ResetSession();
 }
 
+static void TestDefaultIsFast(void)
+{
+    // No config file: the engine must come up on the measured fast profile.
+    LoadConfig();
+    assert(gUframes == 8 && gNbuf == 3 && gInMarginUs == 500);
+    // The other presets keep their own one-transfer input slack.
+    ApplyPreset("preset=safe");
+    assert(gUframes == 16 && gNbuf == 4 && gInMarginUs == -1);
+    LoadConfig();
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 2 && strcmp(argv[1], "--probe") == 0) {
@@ -569,5 +581,6 @@ int main(int argc, char **argv)
     TestConversion();
     TestDiagnostics();
     TestMargins();
+    TestDefaultIsFast();
     puts("PASS: startup cancellation, stale/quarantined buffers, MIDI ownership, audio bounds, coherent clock, IN loss/gaps, graded resync and recovery, clock filter, capture past end, conversion, diagnostics, signed margins, idle output");
 }

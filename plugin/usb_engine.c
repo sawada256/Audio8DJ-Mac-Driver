@@ -1827,7 +1827,7 @@ static void *PrepThread(void *arg)
 //   /Library/Preferences/com.sawada.audio8dj.conf
 //
 // Contents are one key per line:
-//   preset=safe | mid | low | fast
+//   preset=safe | mid | low | fast   (default without a file: fast)
 //   (edits are picked up between sessions; see A8DJ_UsbReloadConfig)
 //   uframes=8|16|24|32     microframes per transfer
 //   nbuf=2|3|4             transfers in flight (raised until >= 3 ms queued)
@@ -1857,10 +1857,11 @@ static int ClampUs(int us)
     return us < 0 ? 0 : us > 100000 ? 100000 : us;
 }
 
-static const char *const kConfigPaths[] = {
-    "/Users/Shared/audio8dj.conf",
-    "/Library/Preferences/com.sawada.audio8dj.conf",
-};
+#ifndef A8DJ_CONFIG_PATHS
+#define A8DJ_CONFIG_PATHS { "/Users/Shared/audio8dj.conf", \
+                            "/Library/Preferences/com.sawada.audio8dj.conf" }
+#endif
+static const char *const kConfigPaths[] = A8DJ_CONFIG_PATHS;
 
 // Identity of the config file last read, so an edit can be noticed.
 typedef struct {
@@ -1898,9 +1899,9 @@ static int SameStamp(ConfigStamp a, ConfigStamp b)
 // set-latency.sh appends the preset line after any tuning keys.
 static void ApplyPreset(const char *line)
 {
-    if (strstr(line, "preset=safe"))       ApplyProfile(16, 4);
-    else if (strstr(line, "preset=mid"))   ApplyProfile(16, 3);
-    else if (strstr(line, "preset=low"))   ApplyProfile(8, 4);
+    if (strstr(line, "preset=safe"))      { ApplyProfile(16, 4); gInMarginUs = -1; }
+    else if (strstr(line, "preset=mid"))  { ApplyProfile(16, 3); gInMarginUs = -1; }
+    else if (strstr(line, "preset=low"))  { ApplyProfile(8, 4); gInMarginUs = -1; }
     // Measured on a loopback (48 kHz): 6.7 ms round trip at a 32-frame
     // buffer, no dropouts in 5 minutes. 3 ms is the shortest queue that
     // schedules at all, and 0.5 ms is the smallest input slack that held
@@ -1922,8 +1923,10 @@ static void ApplyKey(const char *line)
 
 static void LoadConfig(void)
 {
-    gUframes = 16; gNbuf = 4; gNbufIn = 4;
-    gInMarginUs = -1; gOutMarginUs = 0;
+    // No file (or no preset line) means the fast profile: this fork is for
+    // live use, where the lowest measured-stable latency is the right default.
+    gUframes = 8; gNbuf = 3; gNbufIn = 3;
+    gInMarginUs = 500; gOutMarginUs = 0;
     gHwLatencyInUs = gHwLatencyOutUs = 0;
     gInNbufKey = -1;
     gConfigStamp = CurrentConfigStamp();

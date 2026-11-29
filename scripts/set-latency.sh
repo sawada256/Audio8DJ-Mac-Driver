@@ -14,10 +14,10 @@ usage() {
     cat <<'EOF'
 使い方 / Usage: bash set-latency.sh [safe|mid|low|fast|show] [--restart]
 
-safe : 標準・安定性優先 (2 ms × 4 転送) / default, larger USB queue
+safe : 安定性優先 (2 ms × 4 転送) / larger USB queue
 mid  : 中間 (2 ms × 3) / intermediate queue
 low  : 低レイテンシ (1 ms × 4) / smaller queue
-fast : 最小レイテンシ (1 ms × 3, 入力余裕 0.5 ms) / smallest measured-stable
+fast : 最小レイテンシ (1 ms × 3, 入力余裕 0.5 ms, 標準) / smallest measured-stable, default
 show : 設定と状態を表示 / show configuration and status
 
 設定はデバイスを使うアプリがすべて止まった時点で反映されます。
@@ -58,7 +58,7 @@ show)
         echo "設定ファイル $CONF:"
         cat "$CONF"
     else
-        echo "設定ファイルなし → 既定の safe で動作します"
+        echo "設定ファイルなし → 既定の fast で動作します / no config file: default fast"
     fi
     echo
     echo "実行中の状態 (/tmp/a8dj-status.txt):"

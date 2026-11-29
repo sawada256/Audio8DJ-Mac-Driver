@@ -39,7 +39,7 @@ The per-user MIDI agent creates CoreMIDI ports and exchanges bytes with the HAL 
 
 `bash scripts/set-latency.sh safe`（標準）, `mid`, `low`, `fast`。設定は `/Users/Shared/audio8dj.conf` に保存され、Audio 8 DJ を使うアプリがすべて止まった時点でドライバーが読み直します（coreaudiod の再起動は不要。`--restart` で強制再起動）。`safe` から始め、USB負荷に応じて調整してください。DAWのバッファ設定は別項目です。
 
-Use `bash scripts/set-latency.sh safe` (default), `mid`, `low` or `fast`. The profile is stored in `/Users/Shared/audio8dj.conf` and the driver re-reads it once no app is using the device (no coreaudiod restart; `--restart` forces one). Start with safe and adjust for USB load. The DAW's buffer size is a separate setting.
+Use `bash scripts/set-latency.sh fast` (default in this fork), `low`, `mid` or `safe`. The profile is stored in `/Users/Shared/audio8dj.conf` and the driver re-reads it once no app is using the device (no coreaudiod restart; `--restart` forces one). Fall back to low or safe if a busy USB bus causes dropouts. The DAW's buffer size is a separate setting.
 
 | プロファイル / Profile | 転送 / Transfers | セーフティ in/out (48 kHz) | 往復遅延 実測 / Measured round trip |
 |---|---|---|---|
