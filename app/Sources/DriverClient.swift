@@ -13,6 +13,10 @@ final class DriverClient {
 
     private var device = AudioObjectID(kAudioObjectUnknown)
     private var listenedDevice = AudioObjectID(kAudioObjectUnknown)
+    // The exact block must be passed back to remove the listener.
+    private lazy var controlListener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+        self?.onChange?()
+    }
 
     init() {
         var devices = Self.address(kAudioHardwarePropertyDevices)
@@ -50,13 +54,24 @@ final class DriverClient {
                                        UInt32(MemoryLayout<CFString>.size), $0, &size, &found)
         }
         device = status == noErr ? found : AudioObjectID(kAudioObjectUnknown)
-        if device != kAudioObjectUnknown && device != listenedDevice {
-            listenedDevice = device
-            var control = Self.address(Self.controlSelector)
-            AudioObjectAddPropertyListenerBlock(device, &control, .main) { [weak self] _, _ in
-                self?.onChange?()
-            }
+        let step = Self.listenerChange(from: listenedDevice, to: device)
+        var control = Self.address(Self.controlSelector)
+        if let old = step.remove {
+            AudioObjectRemovePropertyListenerBlock(old, &control, .main, controlListener)
         }
+        if let new = step.add {
+            AudioObjectAddPropertyListenerBlock(new, &control, .main, controlListener)
+        }
+        listenedDevice = device
+    }
+
+    /// One control listener, on the current device only: moved on a new device
+    /// ID, dropped when the device goes away.
+    static func listenerChange(from old: AudioObjectID, to new: AudioObjectID)
+        -> (remove: AudioObjectID?, add: AudioObjectID?) {
+        guard old != new else { return (nil, nil) }
+        let none = AudioObjectID(kAudioObjectUnknown)
+        return (old == none ? nil : old, new == none ? nil : new)
     }
 
     private func dictionary(_ selector: AudioObjectPropertySelector) -> [String: Any]? {

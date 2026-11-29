@@ -13,3 +13,4 @@ __pycache__/
 /tests/midi_transport_test
 /tests/control_test
 /tests/config_file_test
+/tests/driver_client_test
