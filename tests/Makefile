@@ -23,7 +23,11 @@ audio_ring_test: audio_ring_test.c ../plugin/audio_ring.h
 midi_transport_test: midi_transport_test.c ../plugin/midi_fifo.h ../plugin/midi_queue.h ../plugin/status_file.h
 	$(CC) -O2 -Wall -Wextra -Werror -o $@ midi_transport_test.c
 
-test: pack_test midi_test lifecycle_test usb_lifecycle_test audio_ring_test midi_transport_test
+control_test: control_test.c ../plugin/a8dj_control.h
+	$(CC) -O2 -Wall -Wextra -Werror -I../plugin -o $@ control_test.c
+
+test: control_test pack_test midi_test lifecycle_test usb_lifecycle_test audio_ring_test midi_transport_test
+	./control_test
 	./pack_test
 	@echo
 	./midi_test
@@ -33,6 +37,6 @@ test: pack_test midi_test lifecycle_test usb_lifecycle_test audio_ring_test midi
 	./midi_transport_test
 
 clean:
-	rm -f pack_test midi_test lifecycle_test usb_lifecycle_test audio_ring_test midi_transport_test
+	rm -f control_test pack_test midi_test lifecycle_test usb_lifecycle_test audio_ring_test midi_transport_test
 
 .PHONY: all test clean

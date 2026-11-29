@@ -11,3 +11,4 @@ __pycache__/
 
 /tests/audio_ring_test
 /tests/midi_transport_test
+/tests/control_test
