@@ -17,9 +17,12 @@ fake '/usr/local/bin/opena8dj-midid'
 fake '/usr/local/bin/opena8dj-control'
 fake '/Applications/OpenA8DJ Control Center.app/Contents/Info.plist'
 fake '/usr/local/bin/unrelated-tool'
+# sawada's older per-user agent in the console user's home
+export CONSOLE_HOME=/Users/dj
+fake '/Users/dj/Library/LaunchAgents/com.sawada.audio8dj.midid.plist'
 
 listed=$(ROOT="$root" bash packaging/manage.sh list-conflicts)
-for expected in Audio8DJ.driver com.sawada.audio8dj.midid.plist OpenA8DJ.driver \
+for expected in /Users/dj/Library/LaunchAgents/com.sawada.audio8dj.midid.plist Audio8DJ.driver com.sawada.audio8dj.midid.plist OpenA8DJ.driver \
                 org.opena8dj.midid.plist opena8dj-midid 'OpenA8DJ Control Center.app'; do
     grep -qF "$expected" <<<"$listed" || { echo "FAIL: not listed: $expected"; exit 1; }
 done
@@ -29,7 +32,8 @@ ROOT="$root" bash packaging/manage.sh remove-conflicts >/dev/null
 for gone in '/Library/Audio/Plug-Ins/HAL/Audio8DJ.driver' '/Library/LaunchAgents/com.sawada.audio8dj.midid.plist' \
             '/Library/Application Support/Audio8DJ' '/usr/local/bin/a8dj-midid' \
             '/Library/Audio/Plug-Ins/HAL/OpenA8DJ.driver' '/Library/LaunchAgents/org.opena8dj.midid.plist' \
-            '/usr/local/bin/opena8dj-midid' '/usr/local/bin/opena8dj-control' '/Applications/OpenA8DJ Control Center.app'; do
+            '/usr/local/bin/opena8dj-midid' '/usr/local/bin/opena8dj-control' '/Applications/OpenA8DJ Control Center.app' \
+            '/Users/dj/Library/LaunchAgents/com.sawada.audio8dj.midid.plist'; do
     [ ! -e "$root$gone" ] || { echo "FAIL: still present: $gone"; exit 1; }
 done
 [ -e "$root/usr/local/bin/unrelated-tool" ] || { echo 'FAIL: unrelated file removed'; exit 1; }

@@ -713,8 +713,10 @@ static OSStatus SetControlProperty(UInt32 inDataSize, const void *inData)
     if (!plist || CFGetTypeID(plist) != CFDictionaryGetTypeID()) return kAudioHardwareIllegalOperationError;
     CFDictionaryRef d = plist;
 
+    // Partial updates build on the device's state; an unknown state would
+    // silently clear the lock and the lifts.
     A8DJ_Control c = { 0 };
-    A8DJ_UsbControlGet(&c);
+    if (A8DJ_UsbControlGet(&c) != 0) return kAudioHardwareNotRunningError;
     CFTypeRef mode = CFDictionaryGetValue(d, CFSTR("mode"));
     if (mode) {
         int m = -1;

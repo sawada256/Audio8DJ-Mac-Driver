@@ -70,8 +70,9 @@ static void SaveControl(A8DJ_Control c)
     g.ctlHaveSaved = 1;
     char line[96];
     if (!A8DJ_ControlFormat(c, line, sizeof(line))) return;
-    FILE *f = fopen(A8DJ_STATE_PATH, "w");
-    if (!f) return;
+    // World-writable directory: refuse symlinks and foreign files.
+    FILE *f = A8DJ_STATUS_OPEN(A8DJ_STATE_PATH);
+    if (!f) { SetStatus("state-file-not-writable"); return; }
     fputs(line, f);
     fclose(f);
 }
@@ -87,6 +88,36 @@ static void LoadSavedControl(void)
     fclose(f);
 }
 
+// Backoff for LinkUp after a failed open, so a device held by other software
+// is not hammered with SetConfiguration while gIOMutex is held.
+static int LinkMayTry(double now)
+{
+    return now >= g.linkRetryAt;
+}
+
+static void LinkFailed(double now)
+{
+    g.linkBackoff = g.linkBackoff <= 0 ? 2.0 : g.linkBackoff * 2;
+    if (g.linkBackoff > 30.0) g.linkBackoff = 30.0;
+    g.linkRetryAt = now + g.linkBackoff;
+}
+
+static void LinkSucceeded(void)
+{
+    g.linkBackoff = 0;
+    g.linkRetryAt = 0;
+}
+
+// Reposts a reader that failed earlier. Runs on the link thread, so it can
+// never race the repost inside MidiRxComplete.
+static void LinkRepost(CFRunLoopTimerRef timer, void *info)
+{
+    (void)timer; (void)info;
+    if (g.linkUp && !g.midiPosted) MidiRxPost();
+}
+
+// Every EP1 reader post, completion and the final abort happen on this thread,
+// so once linkUp is cleared nothing can post a new read behind the abort.
 static void *LinkThread(void *arg)
 {
     CFRunLoopSourceRef src = arg;
@@ -94,48 +125,71 @@ static void *LinkThread(void *arg)
     CFRunLoopRef loop = CFRunLoopGetCurrent();
     CFRetain(loop);
     CFRunLoopAddSource(loop, src, kCFRunLoopDefaultMode);
-    pthread_mutex_lock(&g.startMutex);
+    CFRunLoopTimerRef timer = CFRunLoopTimerCreate(NULL, CFAbsoluteTimeGetCurrent() + 0.25, 0.25,
+                                                   0, 0, LinkRepost, NULL);
+    if (timer) CFRunLoopAddTimer(loop, timer, kCFRunLoopDefaultMode);
     g.linkRunLoop = loop;
+    MidiRxPost();
+    pthread_mutex_lock(&g.startMutex);
+    g.linkReady = 1;
     pthread_cond_broadcast(&g.startCond);
     pthread_mutex_unlock(&g.startMutex);
-    // Returns once the reader is gone and linkUp is cleared (MidiRxComplete),
-    // or when LinkDown stops the loop.
-    while (g.linkUp || g.midiPosted)
-        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.25, false);
+
+    while (g.linkUp) CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.25, false);
+
+    pthread_mutex_lock(&g.ep1Mutex);       // no sender may hold the pipe
+    if (g.intf && g.pipeBulkIn) (*g.intf)->AbortPipe(g.intf, g.pipeBulkIn);
+    pthread_mutex_unlock(&g.ep1Mutex);
+    // Let the aborted read complete here; give up after a second and let
+    // LinkDown quarantine the buffer.
+    CFAbsoluteTime deadline = CFAbsoluteTimeGetCurrent() + 1.0;
+    while (g.midiPosted && CFAbsoluteTimeGetCurrent() < deadline)
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, false);
+
+    if (timer) {
+        CFRunLoopRemoveTimer(loop, timer, kCFRunLoopDefaultMode);
+        CFRelease(timer);
+    }
     CFRunLoopRemoveSource(loop, src, kCFRunLoopDefaultMode);
     CFRelease(src);
     return NULL;
+}
+
+// Starts the link thread on an already opened interface. Takes ownership of src.
+static int LinkStart(CFRunLoopSourceRef src)
+{
+    g.linkRunLoop = NULL;
+    g.linkReady = 0;
+    g.linkUp = 1;
+    if (pthread_create(&g.linkThread, NULL, LinkThread, src) != 0) {
+        g.linkUp = 0;
+        CFRelease(src);
+        return -1;
+    }
+    g.linkValid = 1;
+    pthread_mutex_lock(&g.startMutex);
+    while (!g.linkReady) pthread_cond_wait(&g.startCond, &g.startMutex);
+    pthread_mutex_unlock(&g.startMutex);
+    return g.midiPosted ? 0 : -1;
 }
 
 void A8DJ_UsbLinkUp(void)
 {
     if (!g.inited || g.buffersQuarantined || g.linkUp || g.linkValid ||
         g.running || g.threadValid || g.prepBusy || !g.prepDone) return;
-    if (OpenInterface() != 0) { CloseInterface(); return; }
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if (!LinkMayTry(now)) return;
+    if (OpenInterface() != 0) { CloseInterface(); LinkFailed(now); return; }
 
     CFRunLoopSourceRef src = NULL;
     if ((*g.intf)->CreateInterfaceAsyncEventSource(g.intf, &src) != KERN_SUCCESS || !src) {
         CloseInterface();
+        LinkFailed(now);
         return;
     }
-    g.linkRunLoop = NULL;
-    g.linkUp = 1;
-    if (pthread_create(&g.linkThread, NULL, LinkThread, src) != 0) {
-        g.linkUp = 0;
-        CFRelease(src);
-        CloseInterface();
-        return;
-    }
-    g.linkValid = 1;
-    // The reader must be posted on a thread whose run loop has the source.
-    pthread_mutex_lock(&g.startMutex);
-    while (!g.linkRunLoop) pthread_cond_wait(&g.startCond, &g.startMutex);
-    pthread_mutex_unlock(&g.startMutex);
-    MidiRxPost();
-    if (!g.midiPosted) { A8DJ_UsbLinkDown(); return; }
-
+    if (LinkStart(src) != 0) { A8DJ_UsbLinkDown(); LinkFailed(now); return; }
+    LinkSucceeded();
     LoadSavedControl();
-    g.ctlRestorePending = 1;
     LinkSend(EP1_CMD_READ_IO, NULL, 0);
 }
 
@@ -143,14 +197,15 @@ void A8DJ_UsbLinkDown(void)
 {
     if (!g.linkUp && !g.linkValid) return;
     g.linkUp = 0;
-    pthread_mutex_lock(&g.ep1Mutex);       // no sender may hold the pipe
-    if (g.intf && g.pipeBulkIn) (*g.intf)->AbortPipe(g.intf, g.pipeBulkIn);
-    pthread_mutex_unlock(&g.ep1Mutex);
-    for (int i = 0; i < 200 && g.midiPosted; i++) usleep(5 * 1000);
     if (g.linkValid) {
-        if (g.linkRunLoop) CFRunLoopStop(g.linkRunLoop);
+        if (g.linkRunLoop) CFRunLoopWakeUp(g.linkRunLoop);
         pthread_join(g.linkThread, NULL);
         g.linkValid = 0;
+    } else {
+        // No link thread (setup failed early): nothing can repost, abort here.
+        pthread_mutex_lock(&g.ep1Mutex);
+        if (g.intf && g.pipeBulkIn) (*g.intf)->AbortPipe(g.intf, g.pipeBulkIn);
+        pthread_mutex_unlock(&g.ep1Mutex);
     }
     if (g.linkRunLoop) { CFRelease(g.linkRunLoop); g.linkRunLoop = NULL; }
     if (g.midiPosted) {
@@ -198,24 +253,38 @@ int A8DJ_UsbControlSet(A8DJ_Control c)
     return 0;
 }
 
+static int SameControl(A8DJ_Control a, A8DJ_Control b)
+{
+    return a.mode == b.mode && a.liftVinyl == b.liftVinyl && a.liftCdLine == b.liftCdLine &&
+           a.liftPhono == b.liftPhono && a.lock == b.lock;
+}
+
 void A8DJ_UsbControlPoll(void)
 {
     if (!(g.running || g.linkUp)) return;
-    if (g.linkUp && !g.running && !g.midiPosted) MidiRxPost();   // reader failed earlier
+
+    // A new connection (plug-in, replug): restore once, from its first reply.
+    // Re-linking after an audio session is the same connection and restores nothing.
+    if (g.presentID && g.presentID != g.ctlRestoredFor) {
+        g.ctlRestoredFor = g.presentID;
+        g.ctlRestorePending = 1;
+        g.ctlKnown = 0;
+        LoadSavedControl();
+    }
 
     unsigned gen = g.ctlGen;
     if (g.ctlKnown && gen != g.ctlSeenGen) {
         g.ctlSeenGen = gen;
         A8DJ_Control now;
+        uint8_t raw[A8DJ_CONTROL_BYTES];
         A8DJ_UsbControlGet(&now);
+        A8DJ_UsbControlGetRaw(raw);
         if (g.ctlRestorePending) {
             g.ctlRestorePending = 0;
-            // Last known state wins: restore it unless the device already has it.
-            const A8DJ_Control *w = &g.ctlSaved;
-            if (g.ctlHaveSaved && (now.mode != w->mode || now.liftVinyl != w->liftVinyl ||
-                                   now.liftCdLine != w->liftCdLine || now.liftPhono != w->liftPhono ||
-                                   now.lock != w->lock))
-                A8DJ_UsbControlSet(g.ctlSaved);
+            // Last known state wins. The unnamed bytes get Linux's defaults.
+            A8DJ_Control want = g.ctlHaveSaved ? g.ctlSaved : now;
+            if (!SameControl(now, want) || raw[1] != 2 || raw[2] != 3 || raw[4] != 2)
+                A8DJ_UsbControlSet(want);
             else SaveControl(now);
         } else {
             SaveControl(now);            // changed on the device (front-panel switch)

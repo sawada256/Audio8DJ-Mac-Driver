@@ -150,6 +150,11 @@ static struct {
     _Atomic unsigned ctlGen;         // bumps when the control state changes
     unsigned         ctlSeenGen;     // presence-thread side
     int              ctlRestorePending;
+    uint64_t         presentID;      // registry ID of the ready device (PollDevice)
+    uint64_t         ctlRestoredFor; // connection the saved state was restored for
+    _Atomic int      linkReady;      // link thread has posted (or failed to post) the reader
+    double           linkRetryAt;    // LinkUp backoff after a failed open
+    double           linkBackoff;
     int              ctlHaveSaved;
     int              ctlSavedLoaded;
     A8DJ_Control     ctlSaved;
@@ -554,6 +559,7 @@ uint64_t A8DJ_UsbPollDevice(void)
     int needsFirmware = 0;
     uint64_t identity = ReadyDeviceID(&needsFirmware);
     if (g.prepBusy) return 0;
+    g.presentID = identity;
     static CFAbsoluteTime nextPrepare = 0;
     CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
     if (!identity && needsFirmware && !g.threadValid && now >= nextPrepare) {
@@ -2141,6 +2147,7 @@ int A8DJ_UsbStart(double inRate)
 
     // The streaming session opens the interface itself.
     A8DJ_UsbLinkDown();
+    if (g.buffersQuarantined) return -1;
     ResetSession();
     g.rate = (int)inRate;
     if (!g.buffersReady) { SetStatus("no-memory"); return -1; }

@@ -27,6 +27,14 @@ conflicts() {
     # sawada's MIDI agent shares our binary name; it is only foreign next to its plist.
     [ -e "$ROOT/Library/LaunchAgents/com.sawada.audio8dj.midid.plist" ] &&
         [ -e "$ROOT/usr/local/bin/a8dj-midid" ] && echo '/usr/local/bin/a8dj-midid'
+    # Older sawada releases installed the agent per user; it would start our binary twice.
+    if [ -n "${CONSOLE_HOME:-}" ]; then
+        local legacy
+        for legacy in "${CONFLICT_LABELS[@]}"; do
+            path="$CONSOLE_HOME/Library/LaunchAgents/$legacy.plist"
+            [ -e "$ROOT$path" ] && printf '%s\n' "$path"
+        done
+    fi
     for path in "$ROOT"/usr/local/bin/opena8dj-*; do
         [ -e "$path" ] && printf '%s\n' "${path#"$ROOT"}"
     done
@@ -142,9 +150,11 @@ case "${1:-}" in
         echo '音声サービスを再起動し、ログインユーザーのMIDIエージェントを起動します。'
         conflicts | sed 's/^/entfernt (Konflikt) \/ removed (conflict): /'
         exit 0 ;;
-    list-conflicts) conflicts; exit 0 ;;
+    list-conflicts)
+        [ -n "$ROOT" ] || console_account
+        conflicts; exit 0 ;;
     remove-conflicts)
-        if [ -n "$ROOT" ]; then CONSOLE_HOME=''; remove_conflicts; exit 0; fi ;;
+        if [ -n "$ROOT" ]; then remove_conflicts; exit 0; fi ;;
     prepare|activate|uninstall) ;;
     *) echo 'Usage: manage.sh prepare|activate|uninstall|list-conflicts|remove-conflicts|--dry-run' >&2; exit 2 ;;
 esac

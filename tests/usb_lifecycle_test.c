@@ -3,7 +3,8 @@
 // Keep status/config IO local to this test, not the installed driver's files.
 static FILE *TestOpen(const char *path, const char *mode)
 { (void)path; (void)mode; return tmpfile(); }
-static FILE *TestStatusOpen(const char *path) { (void)path; return tmpfile(); }
+static const char *lastStatusPath;
+static FILE *TestStatusOpen(const char *path) { lastStatusPath = path; return tmpfile(); }
 #define A8DJ_STATUS_OPEN TestStatusOpen
 static FILE *TestLogOpen(const char *path, off_t max) { (void)path; (void)max; return tmpfile(); }
 #define A8DJ_LOG_OPEN TestLogOpen
@@ -691,6 +692,125 @@ static void TestStats(void)
     g.linkUp = 0; g.resyncsIn = 0; g.outStarve = 0; g.clockErrMaxUs = 0; g.midiLost = 0;
 }
 
+static IOReturn StuckAbort(void *self, UInt8 pipe) { (void)self; (void)pipe; aborts++; return kIOReturnSuccess; }
+static IOReturn CompletingAbort(void *self, UInt8 pipe)
+{
+    (void)self; (void)pipe;
+    aborts++;
+    MidiRxComplete(NULL, kIOReturnAborted, NULL);   // on the link thread, like IOKit
+    return kIOReturnSuccess;
+}
+
+// The link thread owns the reader: LinkDown must return even if the aborted
+// read never completes (it quarantines instead of hanging under gIOMutex).
+static void TestLinkThreadTeardown(void)
+{
+    alarm(10);                                       // a hang fails the test
+    IOUSBInterfaceInterface182 table = linkTable;
+    IOUSBInterfaceInterface182 *pointer = &table;
+    CFRunLoopSourceContext ctx = { 0 };
+    for (int stuck = 1; stuck >= 0; stuck--) {
+        table.AbortPipe = stuck ? StuckAbort : CompletingAbort;
+        g.intf = &pointer;
+        g.running = 0; g.midiPosted = 0; g.buffersQuarantined = 0;
+        g.pipeBulkIn = 1; g.pipeBulkOut = 2;
+        int readsBefore = reads;
+        assert(LinkStart(CFRunLoopSourceCreate(NULL, 0, &ctx)) == 0);
+        assert(g.linkUp && g.linkValid && g.midiPosted && reads == readsBefore + 1);
+        A8DJ_UsbLinkDown();
+        assert(!g.linkUp && !g.linkValid && g.intf == NULL);
+        assert(g.buffersQuarantined == stuck);
+    }
+    g.buffersQuarantined = 0; g.midiPosted = 0;
+    alarm(0);
+}
+
+// Only a new connection restores the saved state; a re-link after an audio
+// session must not undo the next front-panel switch press.
+static void TestRestoreOnlyOnArrival(void)
+{
+    FakeLinkUp();
+    g.presentID = 7;
+    g.ctlRestoredFor = 7;
+    g.ctlRestorePending = 0;
+    g.ctlSaved = (A8DJ_Control){ .mode = 0, .liftVinyl = true };
+    g.ctlHaveSaved = 1;
+    const uint8_t before0[A8DJ_CONTROL_BYTES] = { 0, 2, 3, 1, 2, 0 };   // device on TC vinyl
+    g.ctlPacked = PackControl(before0);
+    g.ctlKnown = 1;
+    g.ctlSeenGen = g.ctlGen;
+    const uint8_t pressed[] = { EP1_CMD_READ_IO, 2, 2, 3, 4, 2, 0 };
+    memcpy(g.midiRx, pressed, sizeof(pressed));
+    MidiRxComplete(NULL, kIOReturnSuccess, (void *)(uintptr_t)sizeof(pressed));
+    int before = linkWrites;
+    A8DJ_UsbControlPoll();
+    assert(linkWrites == before + 1 && lastWrite[0] == EP1_CMD_READ_IO);   // no WRITE_IO
+    assert(g.ctlSaved.mode == A8DJ_MODE_PHONO);                          // press remembered
+    // A new connection arms the restore; the first reply counts even if unchanged.
+    g.ctlSaved = (A8DJ_Control){ .mode = 0, .liftVinyl = true };
+    g.presentID = 8;
+    A8DJ_UsbControlPoll();
+    assert(g.ctlRestorePending && !g.ctlKnown);
+    memcpy(g.midiRx, pressed, sizeof(pressed));
+    MidiRxComplete(NULL, kIOReturnSuccess, (void *)(uintptr_t)sizeof(pressed));
+    before = linkWrites;
+    A8DJ_UsbControlPoll();
+    assert(linkWrites == before + 2 && !g.ctlRestorePending);           // WRITE_IO + READ_IO
+    A8DJ_Control c;
+    assert(A8DJ_UsbControlGet(&c) == 0 && c.mode == 0);
+}
+
+// Linux's defaults for the unnamed bytes are written on arrival even when no
+// state was saved.
+static void TestArrivalWritesDefaults(void)
+{
+    FakeLinkUp();
+    g.ctlHaveSaved = 0;
+    g.presentID = 9;
+    A8DJ_UsbControlPoll();
+    const uint8_t reply[] = { EP1_CMD_READ_IO, 1, 0, 0, 2, 0, 0 };
+    memcpy(g.midiRx, reply, sizeof(reply));
+    MidiRxComplete(NULL, kIOReturnSuccess, (void *)(uintptr_t)sizeof(reply));
+    int before = linkWrites;
+    A8DJ_UsbControlPoll();
+    assert(linkWrites == before + 2);
+    // Last write is the poll's READ_IO; check the stored state instead.
+    uint8_t raw[A8DJ_CONTROL_BYTES];
+    assert(A8DJ_UsbControlGetRaw(raw) == 0 && raw[0] == 1 && raw[1] == 2 && raw[2] == 3 && raw[4] == 2);
+}
+
+// The presence thread never posts the EP1 read; only the link thread does.
+static void TestPollDoesNotPostReader(void)
+{
+    FakeLinkUp();
+    g.midiPosted = 0;
+    int before = reads;
+    A8DJ_UsbControlPoll();
+    assert(reads == before);
+}
+
+static void TestStateFileIsOpenedSafely(void)
+{
+    FakeLinkUp();
+    lastStatusPath = NULL;
+    assert(A8DJ_UsbControlSet((A8DJ_Control){ .mode = 2, .liftPhono = true }) == 0);
+    assert(lastStatusPath && strcmp(lastStatusPath, A8DJ_STATE_PATH) == 0);
+}
+
+static void TestLinkBackoff(void)
+{
+    g.linkRetryAt = 0; g.linkBackoff = 0;
+    assert(LinkMayTry(100.0));
+    LinkFailed(100.0);
+    assert(!LinkMayTry(101.0) && LinkMayTry(102.1));
+    LinkFailed(102.1);
+    assert(!LinkMayTry(105.0) && LinkMayTry(106.2));
+    for (int i = 0; i < 10; i++) LinkFailed(200.0);
+    assert(LinkMayTry(230.1));                       // capped at 30 s
+    LinkSucceeded();
+    assert(LinkMayTry(0.0));
+}
+
 static void TestDefaultIsFast(void)
 {
     // No config file: the engine must come up on the measured fast profile.
@@ -745,5 +865,11 @@ int main(int argc, char **argv)
     TestLinkHandover();
     TestLinkDownWithoutDevice();
     TestStats();
+    TestLinkThreadTeardown();
+    TestRestoreOnlyOnArrival();
+    TestArrivalWritesDefaults();
+    TestPollDoesNotPostReader();
+    TestStateFileIsOpenedSafely();
+    TestLinkBackoff();
     puts("PASS: startup cancellation, stale/quarantined buffers, MIDI ownership, audio bounds, coherent clock, IN loss/gaps, graded resync and recovery, clock filter, capture past end, conversion, diagnostics, signed margins, idle output, default fast profile, MIDI and control without streaming, link handover");
 }

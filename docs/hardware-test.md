@@ -31,6 +31,8 @@ Dieses Protokoll klärt die offenen Gerätefragen aus dem Design (`PLAN/…-desi
 | 12 | Mac in den Ruhezustand, aufwecken, `a8dj-ctl status` | `connected 1`, `midi 1` |
 | 13 | `a8dj-ctl raw` bei jedem Modus notieren | Rohbytes für die Phono-Gain-Suche: Ändern sich Byte 1, 2 oder 4 je nach Situation? |
 | 14 | Schritte 1–7 und 11 auf dem Intel-Mac mit Big Sur wiederholen | wie oben |
+| 15 | Traktor beenden, dann Modus-Schalter am Gerät drücken, 2 s warten, `a8dj-ctl get` | Der am Gerät gewählte Modus bleibt (wird nicht zurückgesetzt) |
+| 16 | `a8dj-ctl set mode=phono`, dann `sudo killall coreaudiod`, 5 s warten, `a8dj-ctl get`; zusätzlich `ls -l /Users/Shared/hn-audio8dj.state` | `mode 2`; die Datei existiert (sonst zeigt `bash scripts/set-latency.sh show` „state-file-not-writable“) |
 
 ## Ergebnisse
 
@@ -50,6 +52,8 @@ Dieses Protokoll klärt die offenen Gerätefragen aus dem Design (`PLAN/…-desi
 | 12 | | | |
 | 13 | | | Rohbytes |
 | 14 | | | |
+| 15 | | | |
+| 16 | | | Datei vorhanden? |
 
 ## Bei Problemen
 

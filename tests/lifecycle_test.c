@@ -176,6 +176,18 @@ static void TestControlPropertyRejectsBadInput(void)
     assert(controlSets == sets);
 }
 
+static void TestControlPropertyNeedsKnownState(void)
+{
+    // Building on an unknown state would silently clear the lock and lifts.
+    controlKnown = 0;
+    int sets = controlSets, one = 1;
+    CFNumberRef n = CFNumberCreate(NULL, kCFNumberIntType, &one);
+    CFDictionaryRef d = ModeDict(n);
+    assert(SetControl(d) == kAudioHardwareNotRunningError && controlSets == sets);
+    CFRelease(d); CFRelease(n);
+    controlKnown = 1;
+}
+
 static void TestStatusProperty(void)
 {
     CFDictionaryRef d = GetDict(kA8DJPropertyStatus);
@@ -460,6 +472,7 @@ int main(void)
     gIORunningCount = savedRunning;
     TestControlPropertyRoundTrip();
     TestControlPropertyRejectsBadInput();
+    TestControlPropertyNeedsKnownState();
     TestStatusProperty();
     TestCustomPropertyInfoList();
     TestClockAndIO();

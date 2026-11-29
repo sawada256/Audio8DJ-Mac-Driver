@@ -14,6 +14,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     override init() {
         super.init()
         menu.delegate = self
+        menu.autoenablesItems = false
         item.menu = menu
         driver.onChange = { [weak self] in self?.refresh() }
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.refresh() }
