@@ -530,7 +530,8 @@ static OSStatus Audio8DJ_IsPropertySettable(AudioServerPlugInDriverRef inDriver,
     if (!Audio8DJ_HasProperty(inDriver, inObjectID, inClientPID, inAddress))
         return kAudioHardwareUnknownPropertyError;
     *outIsSettable = (inObjectID == kObjectID_Device &&
-                     inAddress->mSelector == kAudioDevicePropertyNominalSampleRate) ||
+                     (inAddress->mSelector == kAudioDevicePropertyNominalSampleRate ||
+                      inAddress->mSelector == kA8DJPropertyControl)) ||
         ((inObjectID == kObjectID_Stream_Input || inObjectID == kObjectID_Stream_Output) &&
          (inAddress->mSelector == kAudioStreamPropertyIsActive ||
           inAddress->mSelector == kAudioStreamPropertyVirtualFormat ||
@@ -553,6 +554,12 @@ static OSStatus Audio8DJ_GetPropertyDataSize(AudioServerPlugInDriverRef inDriver
     if (inObjectID == kObjectID_PlugIn &&
         inAddress->mSelector == kAudioPlugInPropertyTranslateUIDToDevice) {
         *outDataSize = sizeof(AudioObjectID);
+        return kAudioHardwareNoError;
+    }
+    // Asking for the data would create (and leak) the dictionary.
+    if (inObjectID == kObjectID_Device &&
+        (inAddress->mSelector == kA8DJPropertyControl || inAddress->mSelector == kA8DJPropertyStatus)) {
+        *outDataSize = sizeof(CFPropertyListRef);
         return kAudioHardwareNoError;
     }
     // Resolving the size by asking for the data keeps the two paths from
@@ -616,6 +623,117 @@ static OSStatus GetPlugInProperty(const AudioObjectPropertyAddress *inAddress, U
     default:
         return kAudioHardwareUnknownPropertyError;
     }
+}
+
+#pragma mark - Custom properties (control, status)
+
+static void PutNumber(CFMutableDictionaryRef d, CFStringRef key, long long value)
+{
+    CFNumberRef n = CFNumberCreate(NULL, kCFNumberLongLongType, &value);
+    if (n) { CFDictionarySetValue(d, key, n); CFRelease(n); }
+}
+
+static void PutBool(CFMutableDictionaryRef d, CFStringRef key, int value)
+{
+    CFDictionarySetValue(d, key, value ? kCFBooleanTrue : kCFBooleanFalse);
+}
+
+static CFMutableDictionaryRef NewDict(void)
+{
+    return CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks,
+                                     &kCFTypeDictionaryValueCallBacks);
+}
+
+static CFDictionaryRef CopyControlDict(void)
+{
+    CFMutableDictionaryRef d = NewDict();
+    if (!d) return NULL;
+    A8DJ_Control c = { 0 };
+    int known = A8DJ_UsbControlGet(&c) == 0;
+    PutBool(d, CFSTR("known"), known);
+    PutNumber(d, CFSTR("mode"), c.mode);
+    PutBool(d, CFSTR("liftVinyl"), c.liftVinyl);
+    PutBool(d, CFSTR("liftCdLine"), c.liftCdLine);
+    PutBool(d, CFSTR("liftPhono"), c.liftPhono);
+    PutBool(d, CFSTR("lock"), c.lock);
+    uint8_t raw[A8DJ_CONTROL_BYTES] = { 0 };
+    A8DJ_UsbControlGetRaw(raw);
+    CFDataRef data = CFDataCreate(NULL, raw, sizeof(raw));
+    if (data) { CFDictionarySetValue(d, CFSTR("raw"), data); CFRelease(data); }
+    return d;
+}
+
+static CFDictionaryRef CopyStatusDict(void)
+{
+    CFMutableDictionaryRef d = NewDict();
+    if (!d) return NULL;
+    A8DJ_Stats st;
+    A8DJ_UsbGetStats(&st);
+    PutBool(d, CFSTR("connected"), gDevicePresent);
+    PutBool(d, CFSTR("streaming"), st.streaming);
+    PutBool(d, CFSTR("midi"), st.midi);
+    PutNumber(d, CFSTR("rate"), (long long)gSampleRate);
+    PutNumber(d, CFSTR("firmware"), A8DJ_UsbFirmwareVersion());
+    PutNumber(d, CFSTR("uframes"), st.uframes);
+    PutNumber(d, CFSTR("nbuf"), st.nbuf);
+    PutNumber(d, CFSTR("inNbuf"), st.inNbuf);
+    PutNumber(d, CFSTR("inMarginUs"), st.inMarginUs);
+    PutNumber(d, CFSTR("outMarginUs"), st.outMarginUs);
+    PutNumber(d, CFSTR("hwLatencyInUs"), st.hwLatencyInUs);
+    PutNumber(d, CFSTR("hwLatencyOutUs"), st.hwLatencyOutUs);
+    PutNumber(d, CFSTR("resyncsIn"), st.resyncsIn);
+    PutNumber(d, CFSTR("resyncsOut"), st.resyncsOut);
+    PutNumber(d, CFSTR("inStarve"), st.inStarve);
+    PutNumber(d, CFSTR("outStarve"), st.outStarve);
+    PutNumber(d, CFSTR("clockErrMaxUs"), st.clockErrMaxUs);
+    PutNumber(d, CFSTR("midiSendFails"), st.midiSendFails);
+    PutNumber(d, CFSTR("midiLost"), st.midiLost);
+    return d;
+}
+
+/** Reads an optional boolean key. Returns false if present with the wrong type. */
+static bool ReadBool(CFDictionaryRef d, CFStringRef key, bool *value)
+{
+    CFTypeRef v = CFDictionaryGetValue(d, key);
+    if (!v) return true;
+    if (CFGetTypeID(v) != CFBooleanGetTypeID()) return false;
+    *value = CFBooleanGetValue(v);
+    return true;
+}
+
+/**
+ * Partial update: missing keys keep their value. "mode" alone also applies
+ * the ground-lift preset; explicit lift keys override it.
+ */
+static OSStatus SetControlProperty(UInt32 inDataSize, const void *inData)
+{
+    if (inDataSize != sizeof(CFPropertyListRef)) return kAudioHardwareBadPropertySizeError;
+    CFPropertyListRef plist;
+    memcpy(&plist, inData, sizeof(plist));
+    if (!plist || CFGetTypeID(plist) != CFDictionaryGetTypeID()) return kAudioHardwareIllegalOperationError;
+    CFDictionaryRef d = plist;
+
+    A8DJ_Control c = { 0 };
+    A8DJ_UsbControlGet(&c);
+    CFTypeRef mode = CFDictionaryGetValue(d, CFSTR("mode"));
+    if (mode) {
+        int m = -1;
+        if (CFGetTypeID(mode) != CFNumberGetTypeID() || !CFNumberGetValue(mode, kCFNumberIntType, &m) ||
+            m < 0 || m > A8DJ_MODE_PHONO)
+            return kAudioHardwareIllegalOperationError;
+        c = A8DJ_ControlForMode(c, (uint8_t)m);
+    }
+    if (!ReadBool(d, CFSTR("liftVinyl"), &c.liftVinyl) || !ReadBool(d, CFSTR("liftCdLine"), &c.liftCdLine) ||
+        !ReadBool(d, CFSTR("liftPhono"), &c.liftPhono) || !ReadBool(d, CFSTR("lock"), &c.lock))
+        return kAudioHardwareIllegalOperationError;
+
+    // Serialized with the presence worker, which also drives the controls.
+    pthread_mutex_lock(&gIOMutex);
+    int rc = A8DJ_UsbControlSet(c);
+    pthread_mutex_unlock(&gIOMutex);
+    if (rc != 0) return kAudioHardwareNotRunningError;
+    if (gNotifyQueue) dispatch_async_f(gNotifyQueue, NULL, NotifyControl);
+    return kAudioHardwareNoError;
 }
 
 static OSStatus GetDeviceProperty(const AudioObjectPropertyAddress *inAddress, UInt32 inDataSize,
@@ -684,6 +802,30 @@ static OSStatus GetDeviceProperty(const AudioObjectPropertyAddress *inAddress, U
                          inAddress->mScope != kAudioObjectPropertyScopeOutput), UInt32);
     case kAudioDevicePropertyZeroTimeStampPeriod:
         RETURN_VALUE(kZeroTimeStampPeriod, UInt32);
+
+    case kAudioObjectPropertyCustomPropertyInfoList: {
+        static const AudioServerPlugInCustomPropertyInfo info[] = {
+            { kA8DJPropertyControl, kAudioServerPlugInCustomPropertyDataTypeCFPropertyList,
+              kAudioServerPlugInCustomPropertyDataTypeNone },
+            { kA8DJPropertyStatus, kAudioServerPlugInCustomPropertyDataTypeCFPropertyList,
+              kAudioServerPlugInCustomPropertyDataTypeNone },
+        };
+        UInt32 n = (UInt32)(inDataSize / sizeof(info[0]));
+        if (n > 2) n = 2;
+        memcpy(outData, info, n * sizeof(info[0]));
+        *outDataSize = n * sizeof(info[0]);
+        return kAudioHardwareNoError;
+    }
+    case kA8DJPropertyControl:
+    case kA8DJPropertyStatus: {
+        if (inDataSize < sizeof(CFPropertyListRef)) return kAudioHardwareBadPropertySizeError;
+        CFPropertyListRef d = inAddress->mSelector == kA8DJPropertyControl ? CopyControlDict()
+                                                                             : CopyStatusDict();
+        if (!d) return kAudioHardwareUnspecifiedError;
+        memcpy(outData, &d, sizeof(d));
+        *outDataSize = sizeof(d);
+        return kAudioHardwareNoError;
+    }
 
     case kAudioDevicePropertyNominalSampleRate:
         RETURN_VALUE(gSampleRate, Float64);
@@ -876,6 +1018,8 @@ static OSStatus Audio8DJ_SetPropertyData(AudioServerPlugInDriverRef inDriver, Au
     if (addressError) return addressError;
     switch (inObjectID) {
     case kObjectID_Device:
+        if (inAddress->mSelector == kA8DJPropertyControl)
+            return SetControlProperty(inDataSize, inData);
         if (inAddress->mSelector == kAudioDevicePropertyNominalSampleRate) {
             if (inDataSize != sizeof(Float64)) return kAudioHardwareBadPropertySizeError;
             Float64 rate;

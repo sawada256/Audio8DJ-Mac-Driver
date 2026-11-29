@@ -176,6 +176,13 @@ int A8DJ_UsbControlGet(A8DJ_Control *out)
     return 0;
 }
 
+int A8DJ_UsbControlGetRaw(uint8_t raw[A8DJ_CONTROL_BYTES])
+{
+    if (!raw || !g.ctlKnown) return -1;
+    UnpackControl(g.ctlPacked, raw);
+    return 0;
+}
+
 int A8DJ_UsbControlSet(A8DJ_Control c)
 {
     if (!A8DJ_ControlValid(c)) return -1;
@@ -227,4 +234,19 @@ unsigned A8DJ_UsbControlGeneration(void)
 uint16_t A8DJ_UsbFirmwareVersion(void)
 {
     return g.fwVersion;
+}
+
+void A8DJ_UsbGetStats(A8DJ_Stats *out)
+{
+    if (!out) return;
+    *out = (A8DJ_Stats){
+        .streaming = g.running, .midi = g.running || g.linkUp,
+        .resyncsIn = g.resyncsIn, .resyncsOut = g.resyncsOut,
+        .inStarve = g.inStarve, .outStarve = g.outStarve,
+        .midiSendFails = g.midiSendFails, .midiLost = g.midiLost,
+        .clockErrMaxUs = g.clockErrMaxUs,
+        .uframes = gUframes, .nbuf = gNbuf, .inNbuf = gNbufIn,
+        .inMarginUs = gInMarginUs, .outMarginUs = gOutMarginUs,
+        .hwLatencyInUs = gHwLatencyInUs, .hwLatencyOutUs = gHwLatencyOutUs,
+    };
 }

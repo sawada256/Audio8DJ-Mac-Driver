@@ -89,7 +89,118 @@ int A8DJ_UsbControlGet(A8DJ_Control *out) { if (!controlKnown) return -1; *out =
 int A8DJ_UsbControlSet(A8DJ_Control c) { controlSets++; lastSet = c; control = c; return 0; }
 void A8DJ_UsbControlPoll(void) { polls++; }
 unsigned A8DJ_UsbControlGeneration(void) { return controlGen; }
+int A8DJ_UsbControlGetRaw(uint8_t raw[A8DJ_CONTROL_BYTES])
+{ const uint8_t r[A8DJ_CONTROL_BYTES] = { 2, 2, 3, 0x81, 2, 0 }; memcpy(raw, r, sizeof(r)); return 0; }
 uint16_t A8DJ_UsbFirmwareVersion(void) { return 0x0018; }
+void A8DJ_UsbGetStats(A8DJ_Stats *out) { *out = (A8DJ_Stats){ .streaming = 1, .midi = 1, .resyncsIn = 3, .uframes = 8 }; }
+
+static AudioObjectPropertyAddress Custom(AudioObjectPropertySelector selector)
+{
+    return (AudioObjectPropertyAddress){ selector, kAudioObjectPropertyScopeGlobal, 0 };
+}
+static CFDictionaryRef GetDict(AudioObjectPropertySelector selector)
+{
+    AudioObjectPropertyAddress a = Custom(selector);
+    CFDictionaryRef d = NULL;
+    UInt32 size = 0;
+    assert(Audio8DJ_GetPropertyDataSize(gDriverRef, kObjectID_Device, 0, &a, 0, NULL, &size) == 0);
+    assert(size == sizeof(CFPropertyListRef));
+    assert(Audio8DJ_GetPropertyData(gDriverRef, kObjectID_Device, 0, &a, 0, NULL,
+                                   sizeof(d), &size, &d) == 0 && d);
+    assert(CFGetTypeID(d) == CFDictionaryGetTypeID());
+    return d;
+}
+static int DictInt(CFDictionaryRef d, const char *key)
+{
+    CFStringRef k = CFStringCreateWithCString(NULL, key, kCFStringEncodingUTF8);
+    CFTypeRef v = CFDictionaryGetValue(d, k);
+    CFRelease(k);
+    assert(v);
+    if (CFGetTypeID(v) == CFBooleanGetTypeID()) return CFBooleanGetValue(v);
+    int n = -1;
+    assert(CFNumberGetValue(v, kCFNumberIntType, &n));
+    return n;
+}
+static OSStatus SetControl(CFPropertyListRef value)
+{
+    AudioObjectPropertyAddress a = Custom(kA8DJPropertyControl);
+    return Audio8DJ_SetPropertyData(gDriverRef, kObjectID_Device, 0, &a, 0, NULL, sizeof(value), &value);
+}
+static CFDictionaryRef ModeDict(CFTypeRef mode)
+{
+    const void *k[] = { CFSTR("mode") }, *v[] = { mode };
+    return CFDictionaryCreate(NULL, k, v, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+}
+
+static void TestControlPropertyRoundTrip(void)
+{
+    control = (A8DJ_Control){ .mode = 0, .liftVinyl = true, .lock = true };
+    int two = 2;
+    CFNumberRef n = CFNumberCreate(NULL, kCFNumberIntType, &two);
+    CFDictionaryRef d = ModeDict(n);
+    assert(SetControl(d) == 0);
+    assert(lastSet.mode == 2 && lastSet.liftPhono && !lastSet.liftVinyl && lastSet.lock);
+    CFRelease(d);
+    // Explicit lift keys win over the mode preset.
+    const void *k[] = { CFSTR("mode"), CFSTR("liftPhono"), CFSTR("liftVinyl") };
+    const void *v[] = { n, kCFBooleanFalse, kCFBooleanTrue };
+    d = CFDictionaryCreate(NULL, k, v, 3, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    assert(SetControl(d) == 0 && !lastSet.liftPhono && lastSet.liftVinyl);
+    CFRelease(d); CFRelease(n);
+    CFDictionaryRef got = GetDict(kA8DJPropertyControl);
+    assert(DictInt(got, "mode") == 2 && DictInt(got, "liftVinyl") == 1 && DictInt(got, "known") == 1);
+    CFDataRef raw = CFDictionaryGetValue(got, CFSTR("raw"));
+    assert(raw && CFGetTypeID(raw) == CFDataGetTypeID() && CFDataGetLength(raw) == A8DJ_CONTROL_BYTES);
+    assert(CFDataGetBytePtr(raw)[3] == 0x81);       // device bytes as read, unknown bits included
+    CFRelease(got);
+    Boolean settable = false;
+    AudioObjectPropertyAddress a = Custom(kA8DJPropertyControl);
+    assert(Audio8DJ_IsPropertySettable(gDriverRef, kObjectID_Device, 0, &a, &settable) == 0 && settable);
+}
+
+static void TestControlPropertyRejectsBadInput(void)
+{
+    int sets = controlSets, seven = 7;
+    CFNumberRef n = CFNumberCreate(NULL, kCFNumberIntType, &seven);
+    CFDictionaryRef d = ModeDict(n);
+    assert(SetControl(d) == kAudioHardwareIllegalOperationError);
+    CFRelease(d); CFRelease(n);
+    d = ModeDict(CFSTR("x"));
+    assert(SetControl(d) == kAudioHardwareIllegalOperationError);
+    CFRelease(d);
+    assert(SetControl(CFSTR("mode=1")) == kAudioHardwareIllegalOperationError);
+    AudioObjectPropertyAddress a = Custom(kA8DJPropertyControl);
+    UInt32 small = 0;
+    assert(Audio8DJ_SetPropertyData(gDriverRef, kObjectID_Device, 0, &a, 0, NULL, sizeof(small), &small)
+           == kAudioHardwareBadPropertySizeError);
+    assert(controlSets == sets);
+}
+
+static void TestStatusProperty(void)
+{
+    CFDictionaryRef d = GetDict(kA8DJPropertyStatus);
+    const char *keys[] = { "connected", "streaming", "midi", "rate", "firmware", "uframes", "nbuf",
+        "inNbuf", "inMarginUs", "outMarginUs", "hwLatencyInUs", "hwLatencyOutUs", "resyncsIn",
+        "resyncsOut", "inStarve", "outStarve", "clockErrMaxUs", "midiSendFails", "midiLost" };
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) (void)DictInt(d, keys[i]);
+    assert(DictInt(d, "resyncsIn") == 3 && DictInt(d, "firmware") == 0x18 && DictInt(d, "uframes") == 8);
+    CFRelease(d);
+    Boolean settable = true;
+    AudioObjectPropertyAddress a = Custom(kA8DJPropertyStatus);
+    assert(Audio8DJ_IsPropertySettable(gDriverRef, kObjectID_Device, 0, &a, &settable) == 0 && !settable);
+}
+
+static void TestCustomPropertyInfoList(void)
+{
+    AudioObjectPropertyAddress a = Custom(kAudioObjectPropertyCustomPropertyInfoList);
+    AudioServerPlugInCustomPropertyInfo info[4];
+    UInt32 size = 0;
+    assert(Audio8DJ_GetPropertyData(gDriverRef, kObjectID_Device, 0, &a, 0, NULL,
+                                   sizeof(info), &size, info) == 0);
+    assert(size == 2 * sizeof(info[0]));
+    assert(info[0].mSelector == kA8DJPropertyControl && info[1].mSelector == kA8DJPropertyStatus);
+    assert(info[0].mPropertyDataType == kAudioServerPlugInCustomPropertyDataTypeCFPropertyList);
+}
 
 static void CheckPresence(Boolean present)
 {
@@ -347,6 +458,10 @@ int main(void)
     deviceID = savedID;
     RefreshPresence(); RefreshPresence();
     gIORunningCount = savedRunning;
+    TestControlPropertyRoundTrip();
+    TestControlPropertyRejectsBadInput();
+    TestStatusProperty();
+    TestCustomPropertyInfoList();
     TestClockAndIO();
-    puts("PASS: presence, UID, notifications, replug, clients, start failure, rate, 1000 switches, config reload, clock jitter and IO validation");
+    puts("PASS: presence, UID, notifications, replug, clients, start failure, rate, 1000 switches, config reload, device link, control/status properties, clock jitter and IO validation");
 }

@@ -608,6 +608,8 @@ static void TestReadIoDispatch(void)
     memcpy(g.midiRx, reply, sizeof(reply));
     MidiRxComplete(NULL, kIOReturnSuccess, (void *)(uintptr_t)sizeof(reply));
     assert(A8DJ_UsbControlGeneration() == gen + 1);       // unchanged state, no bump
+    uint8_t raw[A8DJ_CONTROL_BYTES];
+    assert(A8DJ_UsbControlGetRaw(raw) == 0 && raw[0] == 2 && raw[3] == 1);
 }
 
 static void TestControlSetWrites(void)
@@ -676,6 +678,19 @@ static void TestLinkDownWithoutDevice(void)
     g.buffersQuarantined = 0;
 }
 
+static void TestStats(void)
+{
+    LoadConfig();
+    g.resyncsIn = 5; g.outStarve = 2; g.clockErrMaxUs = 40; g.midiLost = 1;
+    g.running = 0; g.linkUp = 1;
+    A8DJ_Stats st;
+    A8DJ_UsbGetStats(&st);
+    assert(!st.streaming && st.midi && st.resyncsIn == 5 && st.outStarve == 2);
+    assert(st.clockErrMaxUs == 40 && st.midiLost == 1);
+    assert(st.uframes == 8 && st.nbuf == 3 && st.inMarginUs == 500 && st.hwLatencyOutUs == 0);
+    g.linkUp = 0; g.resyncsIn = 0; g.outStarve = 0; g.clockErrMaxUs = 0; g.midiLost = 0;
+}
+
 static void TestDefaultIsFast(void)
 {
     // No config file: the engine must come up on the measured fast profile.
@@ -729,5 +744,6 @@ int main(int argc, char **argv)
     TestControlRestore();
     TestLinkHandover();
     TestLinkDownWithoutDevice();
+    TestStats();
     puts("PASS: startup cancellation, stale/quarantined buffers, MIDI ownership, audio bounds, coherent clock, IN loss/gaps, graded resync and recovery, clock filter, capture past end, conversion, diagnostics, signed margins, idle output, default fast profile, MIDI and control without streaming, link handover");
 }

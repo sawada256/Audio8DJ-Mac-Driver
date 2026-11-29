@@ -71,9 +71,20 @@ int  A8DJ_UsbLinkActive(void);
 // from the presence thread. Generation bumps on every change.
 int      A8DJ_UsbControlGet(A8DJ_Control *out);
 int      A8DJ_UsbControlSet(A8DJ_Control c);
+int      A8DJ_UsbControlGetRaw(uint8_t raw[A8DJ_CONTROL_BYTES]);   // last bytes as read, for diagnostics
 void     A8DJ_UsbControlPoll(void);
 unsigned A8DJ_UsbControlGeneration(void);
 uint16_t A8DJ_UsbFirmwareVersion(void);
+
+// Counters and the active latency configuration for the status property.
+// Counters belong to the current (or last) streaming session.
+typedef struct {
+    int      streaming, midi;
+    unsigned resyncsIn, resyncsOut, inStarve, outStarve, midiSendFails, midiLost;
+    long     clockErrMaxUs;
+    int      uframes, nbuf, inNbuf, inMarginUs, outMarginUs, hwLatencyInUs, hwLatencyOutUs;
+} A8DJ_Stats;
+void A8DJ_UsbGetStats(A8DJ_Stats *out);
 
 // Short human-readable state, surfaced through the device name while bringing
 // the driver up.
