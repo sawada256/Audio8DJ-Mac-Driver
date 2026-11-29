@@ -27,6 +27,10 @@
 #define kManufacturerName   "Native Instruments"
 #define kBoxUID             "hnAudio8DJ:Box"
 
+// Custom device properties for the menu bar app and a8dj-ctl (CFDictionary).
+#define kA8DJPropertyControl    'hnCT'
+#define kA8DJPropertyStatus     'hnST'
+
 // The hardware is 8 analogue in / 8 analogue out.
 #define kChannelsPerDirection   8
 #define kDefaultSampleRate      48000.0
@@ -131,6 +135,28 @@ static void RequestTimingChange(void *unused)
     gHost->PropertiesChanged(gHost, kObjectID_Device, 4, a);
 }
 
+static void NotifyControl(void *unused)
+{
+    (void)unused;
+    AudioObjectPropertyAddress a = { kA8DJPropertyControl, kAudioObjectPropertyScopeGlobal,
+        kAudioObjectPropertyElementMain };
+    if (gHost) gHost->PropertiesChanged(gHost, kObjectID_Device, 1, &a);
+}
+
+static unsigned gControlGenSeen;
+
+// Device link and input controls, while the device is present.
+static void RefreshControl(void)
+{
+    if (gIORunningCount == 0) A8DJ_UsbLinkUp();
+    A8DJ_UsbControlPoll();
+    unsigned gen = A8DJ_UsbControlGeneration();
+    if (gen != gControlGenSeen) {
+        gControlGenSeen = gen;
+        if (gNotifyQueue) dispatch_async_f(gNotifyQueue, NULL, NotifyControl);
+    }
+}
+
 static void RefreshPresence(void)
 {
     pthread_mutex_lock(&gIOMutex);
@@ -139,8 +165,13 @@ static void RefreshPresence(void)
         if (gNotifyQueue) dispatch_async_f(gNotifyQueue, NULL, RequestTimingChange);
     }
     uint64_t identity = A8DJ_UsbPollDevice();
-    if (identity == gRegistryID) { pthread_mutex_unlock(&gIOMutex); return; }
+    if (identity == gRegistryID) {
+        if (identity) RefreshControl();
+        pthread_mutex_unlock(&gIOMutex);
+        return;
+    }
     if (gRegistryID) {
+        A8DJ_UsbLinkDown();
         gDevicePresent = false;
         gRegistryID = 0;
         for (Client *c = gClients; c; c = c->next) c->running = false;

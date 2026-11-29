@@ -8,6 +8,7 @@ static FILE *TestStatusOpen(const char *path) { (void)path; return tmpfile(); }
 static FILE *TestLogOpen(const char *path, off_t max) { (void)path; (void)max; return tmpfile(); }
 #define A8DJ_LOG_OPEN TestLogOpen
 #define fopen TestOpen
+#define A8DJ_STATE_PATH "/nonexistent/a8dj-test.state"
 #define A8DJ_CONFIG_PATHS { "/nonexistent/a8dj-test.conf" }
 #include "../plugin/usb_engine.c"
 #undef fopen
@@ -535,6 +536,146 @@ static void TestMargins(void)
     ResetSession();
 }
 
+
+static uint8_t lastWrite[64];
+static UInt32 lastWriteLen;
+static int linkWrites, aborts, closes;
+static IOReturn RecordWrite(void *self, UInt8 pipe, void *buf, UInt32 size, UInt32 a, UInt32 b)
+{
+    (void)self; (void)pipe; (void)a; (void)b;
+    linkWrites++;
+    lastWriteLen = size < sizeof(lastWrite) ? size : sizeof(lastWrite);
+    memcpy(lastWrite, buf, lastWriteLen);
+    return kIOReturnSuccess;
+}
+static IOReturn CountAbort(void *self, UInt8 pipe)
+{
+    (void)self; (void)pipe;
+    aborts++;
+    g.midiPosted = 0;           // the aborted read completes
+    return kIOReturnSuccess;
+}
+static IOReturn FakeAlt(void *self, UInt8 alt) { (void)self; (void)alt; return kIOReturnSuccess; }
+static IOReturn FakeClose(void *self) { (void)self; closes++; return kIOReturnSuccess; }
+static ULONG FakeRelease(void *self) { (void)self; return 0; }
+static IOUSBInterfaceInterface182 linkTable = {
+    .ReadPipeAsync = FakeRead, .WritePipeTO = RecordWrite, .AbortPipe = CountAbort,
+    .SetAlternateInterface = FakeAlt, .USBInterfaceClose = FakeClose, .Release = FakeRelease,
+};
+static IOUSBInterfaceInterface182 *linkPointer = &linkTable;
+
+// A link without a streaming session: interface open, EP1 read posted.
+static void FakeLinkUp(void)
+{
+    g.intf = &linkPointer;
+    g.running = 0;
+    g.linkUp = 1;
+    g.pipeBulkIn = 1; g.pipeBulkOut = 2;
+    g.midiPosted = 0;
+    MidiRxPost();
+}
+
+static void TestMidiWithoutStreaming(void)
+{
+    int before = reads;
+    FakeLinkUp();
+    assert(reads == before + 1 && g.midiPosted);
+    uint8_t note[] = { 0x90, 60, 100 };
+    assert(A8DJ_UsbMidiSend(note, sizeof(note)) == 0);
+    assert(lastWrite[0] == EP1_CMD_MIDI_WRITE && lastWrite[3] == 0x90);
+    // Device -> host bytes reach the ring without a stream.
+    g.midiRx[0] = EP1_CMD_MIDI_READ; g.midiRx[1] = 0; g.midiRx[2] = 1; g.midiRx[3] = 0x42;
+    MidiRxComplete(NULL, kIOReturnSuccess, (void *)(uintptr_t)4);
+    uint8_t out[8];
+    assert(A8DJ_UsbMidiReceive(out, sizeof(out)) == 1 && out[0] == 0x42);
+    assert(g.midiPosted);
+    assert(A8DJ_UsbLinkActive());
+}
+
+static void TestReadIoDispatch(void)
+{
+    FakeLinkUp();
+    unsigned gen = A8DJ_UsbControlGeneration();
+    const uint8_t reply[] = { EP1_CMD_READ_IO, 2, 2, 3, 1, 2, 0 };
+    memcpy(g.midiRx, reply, sizeof(reply));
+    MidiRxComplete(NULL, kIOReturnSuccess, (void *)(uintptr_t)sizeof(reply));
+    uint8_t out[8];
+    assert(A8DJ_UsbMidiReceive(out, sizeof(out)) == 0);   // not MIDI
+    A8DJ_Control c;
+    assert(A8DJ_UsbControlGet(&c) == 0);
+    assert(c.mode == A8DJ_MODE_PHONO && c.liftVinyl && !c.liftPhono && !c.lock);
+    assert(A8DJ_UsbControlGeneration() == gen + 1);
+    memcpy(g.midiRx, reply, sizeof(reply));
+    MidiRxComplete(NULL, kIOReturnSuccess, (void *)(uintptr_t)sizeof(reply));
+    assert(A8DJ_UsbControlGeneration() == gen + 1);       // unchanged state, no bump
+}
+
+static void TestControlSetWrites(void)
+{
+    FakeLinkUp();
+    int before = linkWrites;
+    assert(A8DJ_UsbControlSet((A8DJ_Control){ .mode = 1, .liftCdLine = true }) == 0);
+    assert(linkWrites == before + 1 && lastWriteLen == 7);
+    const uint8_t want[] = { EP1_CMD_WRITE_IO, 1, 2, 3, 0x02, 2, 0x00 };
+    assert(memcmp(lastWrite, want, sizeof(want)) == 0);
+    A8DJ_Control c;
+    assert(A8DJ_UsbControlGet(&c) == 0 && c.mode == 1 && c.liftCdLine);
+    assert(A8DJ_UsbControlSet((A8DJ_Control){ .mode = 5 }) == -1);
+    assert(linkWrites == before + 1);
+    g.linkUp = 0; g.running = 0;
+    assert(A8DJ_UsbControlSet((A8DJ_Control){ .mode = 0 }) == -1);   // no link
+}
+
+static void TestControlRestore(void)
+{
+    // A saved state from an earlier connection is written once to the device.
+    FakeLinkUp();
+    g.ctlSaved = (A8DJ_Control){ .mode = 0, .liftVinyl = true };
+    g.ctlHaveSaved = 1;
+    g.ctlRestorePending = 1;
+    const uint8_t reply[] = { EP1_CMD_READ_IO, 2, 2, 3, 4, 2, 0 };
+    memcpy(g.midiRx, reply, sizeof(reply));
+    MidiRxComplete(NULL, kIOReturnSuccess, (void *)(uintptr_t)sizeof(reply));
+    int before = linkWrites;
+    A8DJ_UsbControlPoll();
+    // One WRITE_IO with the saved mode, then the poll's READ_IO.
+    assert(linkWrites == before + 2);
+    assert(!g.ctlRestorePending);
+    A8DJ_Control c;
+    assert(A8DJ_UsbControlGet(&c) == 0 && c.mode == 0 && c.liftVinyl);
+    // Without a saved state nothing is forced: the device's state is kept.
+    g.ctlHaveSaved = 0;
+    g.ctlRestorePending = 1;
+    memcpy(g.midiRx, reply, sizeof(reply));
+    MidiRxComplete(NULL, kIOReturnSuccess, (void *)(uintptr_t)sizeof(reply));
+    before = linkWrites;
+    A8DJ_UsbControlPoll();
+    assert(linkWrites == before + 1 && lastWrite[0] == EP1_CMD_READ_IO);
+    assert(g.ctlHaveSaved && g.ctlSaved.mode == A8DJ_MODE_PHONO);   // remembered for next time
+}
+
+static void TestLinkHandover(void)
+{
+    FakeLinkUp();
+    int closesBefore = closes;
+    A8DJ_UsbLinkDown();
+    assert(!g.linkUp && g.intf == NULL && aborts >= 1 && closes == closesBefore + 1);
+    uint8_t note[] = { 0x90, 60, 100 };
+    assert(A8DJ_UsbMidiSend(note, sizeof(note)) == -1);
+    assert(!A8DJ_UsbLinkActive());
+}
+
+static void TestLinkDownWithoutDevice(void)
+{
+    A8DJ_UsbLinkDown();                    // nothing up: returns at once
+    assert(!g.linkUp && !g.linkValid);
+    // LinkUp is not called here: it would open real hardware if attached.
+    g.buffersQuarantined = 1;
+    A8DJ_UsbLinkUp();                      // refused before touching USB
+    assert(!g.linkUp && !g.linkValid && g.intf == NULL);
+    g.buffersQuarantined = 0;
+}
+
 static void TestDefaultIsFast(void)
 {
     // No config file: the engine must come up on the measured fast profile.
@@ -582,5 +723,11 @@ int main(int argc, char **argv)
     TestDiagnostics();
     TestMargins();
     TestDefaultIsFast();
-    puts("PASS: startup cancellation, stale/quarantined buffers, MIDI ownership, audio bounds, coherent clock, IN loss/gaps, graded resync and recovery, clock filter, capture past end, conversion, diagnostics, signed margins, idle output");
+    TestMidiWithoutStreaming();
+    TestReadIoDispatch();
+    TestControlSetWrites();
+    TestControlRestore();
+    TestLinkHandover();
+    TestLinkDownWithoutDevice();
+    puts("PASS: startup cancellation, stale/quarantined buffers, MIDI ownership, audio bounds, coherent clock, IN loss/gaps, graded resync and recovery, clock filter, capture past end, conversion, diagnostics, signed margins, idle output, default fast profile, MIDI and control without streaming, link handover");
 }

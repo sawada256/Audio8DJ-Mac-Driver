@@ -17,6 +17,10 @@
 int  A8DJ_MidiInit(void);
 void A8DJ_MidiTeardown(void);
 
+// Wakes the MIDI thread after device bytes were queued outside the streaming
+// thread (the device link). Never blocks.
+void A8DJ_MidiWake(void);
+
 // Human readable state for the status file.
 const char *A8DJ_MidiStatus(void);
 

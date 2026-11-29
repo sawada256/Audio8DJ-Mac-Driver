@@ -1,0 +1,230 @@
+// device_link_inc.h — keeps MIDI and the input controls alive without audio.
+//
+// Included at the end of usb_engine.c (it needs the engine's private state).
+// Upstream only opens the USB interface for a streaming session, so MIDI died
+// whenever no app played audio. The link opens the same interface while the
+// device is present and idle, posts the EP1 reader and runs its completions on
+// an ordinary (not time-constraint) thread. A8DJ_UsbStart takes it down before
+// the streaming session opens the interface itself.
+//
+// ponytail: link re-established on next presence tick (<=250 ms MIDI gap after
+// StopIO); bring it up inline in StopIO if that gap matters.
+
+#ifndef A8DJ_STATE_PATH
+#define A8DJ_STATE_PATH "/Users/Shared/hn-audio8dj.state"
+#endif
+
+static uint64_t PackControl(const uint8_t raw[A8DJ_CONTROL_BYTES])
+{
+    uint64_t v = 0;
+    for (int i = 0; i < A8DJ_CONTROL_BYTES; i++) v |= (uint64_t)raw[i] << (8 * i);
+    return v;
+}
+
+static void UnpackControl(uint64_t v, uint8_t raw[A8DJ_CONTROL_BYTES])
+{
+    for (int i = 0; i < A8DJ_CONTROL_BYTES; i++) raw[i] = (uint8_t)(v >> (8 * i));
+}
+
+// EP1 completion context (time-constraint thread while streaming): no IO.
+static void LinkOnReadIo(const uint8_t *payload, size_t len)
+{
+    if (len < A8DJ_CONTROL_BYTES) return;
+    uint64_t v = PackControl(payload);
+    uint64_t old = atomic_exchange(&g.ctlPacked, v);
+    if (atomic_exchange(&g.ctlKnown, 1) == 0 || old != v) g.ctlGen++;
+}
+
+// One EP1 command without waiting for a reply; replies arrive through
+// MidiRxComplete. Same rules as A8DJ_UsbMidiSend: -1 no link, -2 transient.
+static int LinkSend(uint8_t cmd, const uint8_t *payload, int len)
+{
+    pthread_mutex_lock(&g.ep1Mutex);
+    if (!(g.running || g.linkUp) || !g.intf || !g.pipeBulkOut) {
+        pthread_mutex_unlock(&g.ep1Mutex);
+        return -1;
+    }
+    // While the reader is not posted the EP1 setup exchange may still own the pipe.
+    if (!g.midiPosted) {
+        pthread_mutex_unlock(&g.ep1Mutex);
+        return -2;
+    }
+    int rc = Ep1Send(cmd, payload, len) == 0 ? 0 : -2;
+    pthread_mutex_unlock(&g.ep1Mutex);
+    return rc;
+}
+
+static int LinkSendRetry(uint8_t cmd, const uint8_t *payload, int len)
+{
+    int rc = LinkSend(cmd, payload, len);
+    for (int t = 0; rc == -2 && t < 20; t++) {
+        usleep(2 * 1000);
+        rc = LinkSend(cmd, payload, len);
+    }
+    return rc;
+}
+
+static void SaveControl(A8DJ_Control c)
+{
+    g.ctlSaved = c;
+    g.ctlHaveSaved = 1;
+    char line[96];
+    if (!A8DJ_ControlFormat(c, line, sizeof(line))) return;
+    FILE *f = fopen(A8DJ_STATE_PATH, "w");
+    if (!f) return;
+    fputs(line, f);
+    fclose(f);
+}
+
+static void LoadSavedControl(void)
+{
+    if (g.ctlSavedLoaded) return;
+    g.ctlSavedLoaded = 1;
+    FILE *f = fopen(A8DJ_STATE_PATH, "r");
+    if (!f) return;
+    char line[96];
+    if (fgets(line, sizeof(line), f) && A8DJ_ControlParse(line, &g.ctlSaved)) g.ctlHaveSaved = 1;
+    fclose(f);
+}
+
+static void *LinkThread(void *arg)
+{
+    CFRunLoopSourceRef src = arg;
+    pthread_setname_np("Audio8DJ link");
+    CFRunLoopRef loop = CFRunLoopGetCurrent();
+    CFRetain(loop);
+    CFRunLoopAddSource(loop, src, kCFRunLoopDefaultMode);
+    pthread_mutex_lock(&g.startMutex);
+    g.linkRunLoop = loop;
+    pthread_cond_broadcast(&g.startCond);
+    pthread_mutex_unlock(&g.startMutex);
+    // Returns once the reader is gone and linkUp is cleared (MidiRxComplete),
+    // or when LinkDown stops the loop.
+    while (g.linkUp || g.midiPosted)
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.25, false);
+    CFRunLoopRemoveSource(loop, src, kCFRunLoopDefaultMode);
+    CFRelease(src);
+    return NULL;
+}
+
+void A8DJ_UsbLinkUp(void)
+{
+    if (!g.inited || g.buffersQuarantined || g.linkUp || g.linkValid ||
+        g.running || g.threadValid || g.prepBusy || !g.prepDone) return;
+    if (OpenInterface() != 0) { CloseInterface(); return; }
+
+    CFRunLoopSourceRef src = NULL;
+    if ((*g.intf)->CreateInterfaceAsyncEventSource(g.intf, &src) != KERN_SUCCESS || !src) {
+        CloseInterface();
+        return;
+    }
+    g.linkRunLoop = NULL;
+    g.linkUp = 1;
+    if (pthread_create(&g.linkThread, NULL, LinkThread, src) != 0) {
+        g.linkUp = 0;
+        CFRelease(src);
+        CloseInterface();
+        return;
+    }
+    g.linkValid = 1;
+    // The reader must be posted on a thread whose run loop has the source.
+    pthread_mutex_lock(&g.startMutex);
+    while (!g.linkRunLoop) pthread_cond_wait(&g.startCond, &g.startMutex);
+    pthread_mutex_unlock(&g.startMutex);
+    MidiRxPost();
+    if (!g.midiPosted) { A8DJ_UsbLinkDown(); return; }
+
+    LoadSavedControl();
+    g.ctlRestorePending = 1;
+    LinkSend(EP1_CMD_READ_IO, NULL, 0);
+}
+
+void A8DJ_UsbLinkDown(void)
+{
+    if (!g.linkUp && !g.linkValid) return;
+    g.linkUp = 0;
+    pthread_mutex_lock(&g.ep1Mutex);       // no sender may hold the pipe
+    if (g.intf && g.pipeBulkIn) (*g.intf)->AbortPipe(g.intf, g.pipeBulkIn);
+    pthread_mutex_unlock(&g.ep1Mutex);
+    for (int i = 0; i < 200 && g.midiPosted; i++) usleep(5 * 1000);
+    if (g.linkValid) {
+        if (g.linkRunLoop) CFRunLoopStop(g.linkRunLoop);
+        pthread_join(g.linkThread, NULL);
+        g.linkValid = 0;
+    }
+    if (g.linkRunLoop) { CFRelease(g.linkRunLoop); g.linkRunLoop = NULL; }
+    if (g.midiPosted) {
+        // The aborted read never completed: its buffer may still be written.
+        g.buffersQuarantined = 1;
+        SetStatus("undrained-link-restart-required");
+    }
+    CloseInterface();
+    g.pipeBulkIn = g.pipeBulkOut = g.pipeIsoIn = g.pipeIsoOut = 0;
+}
+
+int A8DJ_UsbLinkActive(void)
+{
+    return g.linkUp && g.midiPosted;
+}
+
+int A8DJ_UsbControlGet(A8DJ_Control *out)
+{
+    if (!out || !g.ctlKnown) return -1;
+    uint8_t raw[A8DJ_CONTROL_BYTES];
+    UnpackControl(g.ctlPacked, raw);
+    *out = A8DJ_ControlDecode(raw);
+    return 0;
+}
+
+int A8DJ_UsbControlSet(A8DJ_Control c)
+{
+    if (!A8DJ_ControlValid(c)) return -1;
+    uint8_t base[A8DJ_CONTROL_BYTES] = { 0, 2, 3, 0, 2, 0 };
+    if (g.ctlKnown) UnpackControl(g.ctlPacked, base);
+    uint8_t raw[A8DJ_CONTROL_BYTES];
+    A8DJ_ControlEncode(c, base, raw);
+    if (LinkSendRetry(EP1_CMD_WRITE_IO, raw, A8DJ_CONTROL_BYTES) != 0) return -1;
+    // The device does not echo WRITE_IO; the next READ_IO poll confirms it.
+    LinkOnReadIo(raw, A8DJ_CONTROL_BYTES);
+    g.ctlSeenGen = g.ctlGen;
+    SaveControl(c);
+    return 0;
+}
+
+void A8DJ_UsbControlPoll(void)
+{
+    if (!(g.running || g.linkUp)) return;
+    if (g.linkUp && !g.running && !g.midiPosted) MidiRxPost();   // reader failed earlier
+
+    unsigned gen = g.ctlGen;
+    if (g.ctlKnown && gen != g.ctlSeenGen) {
+        g.ctlSeenGen = gen;
+        A8DJ_Control now;
+        A8DJ_UsbControlGet(&now);
+        if (g.ctlRestorePending) {
+            g.ctlRestorePending = 0;
+            // Last known state wins: restore it unless the device already has it.
+            const A8DJ_Control *w = &g.ctlSaved;
+            if (g.ctlHaveSaved && (now.mode != w->mode || now.liftVinyl != w->liftVinyl ||
+                                   now.liftCdLine != w->liftCdLine || now.liftPhono != w->liftPhono ||
+                                   now.lock != w->lock))
+                A8DJ_UsbControlSet(g.ctlSaved);
+            else SaveControl(now);
+        } else {
+            SaveControl(now);            // changed on the device (front-panel switch)
+        }
+    }
+    // ponytail: polled every presence tick (250 ms); drop if the device turns
+    // out to report switch changes on its own.
+    LinkSend(EP1_CMD_READ_IO, NULL, 0);
+}
+
+unsigned A8DJ_UsbControlGeneration(void)
+{
+    return g.ctlGen;
+}
+
+uint16_t A8DJ_UsbFirmwareVersion(void)
+{
+    return g.fwVersion;
+}

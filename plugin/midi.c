@@ -23,6 +23,7 @@ static _Atomic int  gThreadValid;
 static _Atomic int gRun;
 static _Atomic unsigned gDropped;
 static pthread_mutex_t gLifecycleMutex = PTHREAD_MUTEX_INITIALIZER;
+static int gWake[2] = { -1, -1 };      // device link -> MIDI thread wakeup
 
 // O_RDWR rather than O_WRONLY/O_RDONLY so the FIFO always has both ends open:
 // no ENXIO when the agent is not running yet, and no SIGPIPE when it exits.
@@ -80,8 +81,13 @@ static void *MidiThread(void *arg)
         // this thread used to wake 500 times a second inside coreaudiod for
         // nothing.
         if (!busy) {
-            struct pollfd p = { .fd = gToDevFd, .events = POLLIN };
-            if (poll(&p, 1, A8DJ_UsbMidiActive() ? 2 : 200) < 0) usleep(2 * 1000);
+            struct pollfd p[2] = { { .fd = gToDevFd, .events = POLLIN },
+                                   { .fd = gWake[0], .events = POLLIN } };
+            if (poll(p, gWake[0] >= 0 ? 2 : 1, A8DJ_UsbMidiActive() ? 2 : 200) < 0) usleep(2 * 1000);
+            if (gWake[0] >= 0 && (p[1].revents & POLLIN)) {
+                char drain[64];
+                while (read(gWake[0], drain, sizeof(drain)) > 0) {}
+            }
         }
     }
     return NULL;
@@ -91,6 +97,12 @@ int A8DJ_MidiInit(void)
 {
     pthread_mutex_lock(&gLifecycleMutex);
     if (gToHostFd < 0) gToHostFd = OpenFifo(FIFO_TO_HOST);
+    if (gWake[0] < 0 && pipe(gWake) == 0) {
+        for (int i = 0; i < 2; i++) {
+            fcntl(gWake[i], F_SETFL, O_NONBLOCK);
+            fcntl(gWake[i], F_SETFD, FD_CLOEXEC);
+        }
+    }
     if (!gThreadValid) {
         gRun = 1;
         if (pthread_create(&gThread, NULL, MidiThread, NULL) == 0) gThreadValid = 1;
@@ -109,6 +121,11 @@ void A8DJ_MidiTeardown(void)
     if (gToHostFd >= 0) { close(gToHostFd); gToHostFd = -1; }
     if (gToDevFd  >= 0) { close(gToDevFd);  gToDevFd  = -1; }
     pthread_mutex_unlock(&gLifecycleMutex);
+}
+
+void A8DJ_MidiWake(void)
+{
+    if (gWake[1] >= 0) (void)!write(gWake[1], "", 1);
 }
 
 const char *A8DJ_MidiStatus(void)

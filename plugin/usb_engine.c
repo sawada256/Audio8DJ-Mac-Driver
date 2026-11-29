@@ -52,6 +52,8 @@
 #define EP_ISO_OUT      0x06
 
 #define EP1_CMD_GET_DEVICE_INFO  1
+#define EP1_CMD_READ_IO          4   // reply: the six control bytes (a8dj_control.h)
+#define EP1_CMD_WRITE_IO         5
 #define EP1_CMD_MIDI_READ        6
 #define EP1_CMD_MIDI_WRITE       7
 #define EP1_CMD_AUDIO_PARAMS     9
@@ -135,6 +137,22 @@ static struct {
     _Atomic unsigned midiLost;
     _Atomic unsigned midiSendFails;              // MIDI_WRITE attempts that failed
     _Atomic int      midiSendLastErr;            // their last IOReturn / reason
+
+    // Device link: interface and EP1 kept open while no stream runs, so MIDI
+    // and the input controls work without audio (device_link_inc.h).
+    _Atomic int      linkUp;
+    pthread_t        linkThread;
+    int              linkValid;      // linkThread created and not yet joined
+    CFRunLoopRef     linkRunLoop;
+    uint16_t         fwVersion;      // from GET_DEVICE_INFO, 0 if unknown
+    _Atomic uint64_t ctlPacked;      // last control bytes, packed LE; written on EP1 completion
+    _Atomic int      ctlKnown;
+    _Atomic unsigned ctlGen;         // bumps when the control state changes
+    unsigned         ctlSeenGen;     // presence-thread side
+    int              ctlRestorePending;
+    int              ctlHaveSaved;
+    int              ctlSavedLoaded;
+    A8DJ_Control     ctlSaved;
 
     int           buffersQuarantined; // undrained DMA buffers must never be reused
     int           inited;       // one-time setup done
@@ -753,6 +771,7 @@ static int SamplesInUframe(uint64_t n)
 // no traffic the read simply never completes -- that is the normal state, not
 // an error.
 static void MidiRxComplete(void *refcon, IOReturn result, void *arg0);
+static void LinkOnReadIo(const uint8_t *payload, size_t len);
 
 // Called from the EP1 completion, i.e. the time-constraint streaming thread.
 // Nothing here may block or touch the filesystem.
@@ -791,7 +810,7 @@ int A8DJ_UsbMidiActive(void)
 
 static void MidiRxPost(void)
 {
-    if (g.midiPosted || !g.running || !g.intf || !g.pipeBulkIn) return;
+    if (g.midiPosted || !(g.running || g.linkUp) || !g.intf || !g.pipeBulkIn) return;
     IOReturn r = (*g.intf)->ReadPipeAsync(g.intf, g.pipeBulkIn, g.midiRx,
                                           sizeof(g.midiRx), MidiRxComplete, NULL);
     g.midiPosted = (r == kIOReturnSuccess);
@@ -803,19 +822,25 @@ static void MidiRxComplete(void *refcon, IOReturn result, void *arg0)
     size_t n = (size_t)(uintptr_t)arg0;
     g.midiPosted = 0;
 
-    if (g.running && result == kIOReturnSuccess && n >= 3 && n <= sizeof(g.midiRx)) {
+    int live = g.running || g.linkUp;
+    if (live && result == kIOReturnSuccess && n >= 3 && n <= sizeof(g.midiRx)) {
         uint8_t cmd = g.midiRx[0], len = g.midiRx[2];
         g.midiPkts++;
         if (cmd == EP1_CMD_MIDI_READ) {
             if ((size_t)(3 + len) > n) len = (uint8_t)(n - 3);
             g.midiIn += len;
             MidiRingPut(g.midiRx + 3, len);
+            // Off the streaming thread, nothing polls fast: wake the MIDI thread.
+            if (!g.running) A8DJ_MidiWake();
         } else if (cmd == EP1_CMD_MIDI_WRITE) {
             g.midiAcks++;   // the ACK for a MIDI_WRITE; carries no data
+        } else if (cmd == EP1_CMD_READ_IO) {
+            LinkOnReadIo(g.midiRx + 1, n - 1);
         }
     }
-    MidiRxPost();
-    if (!g.running && g.inflight == 0 && !g.midiPosted)
+    // A failing read on the link would spin; the presence poll reposts it.
+    if (g.running || result == kIOReturnSuccess) MidiRxPost();
+    if (!g.running && !g.linkUp && g.inflight == 0 && !g.midiPosted)
         CFRunLoopStop(CFRunLoopGetCurrent());
 }
 
@@ -825,7 +850,7 @@ int A8DJ_UsbMidiSend(const uint8_t *bytes, int count)
     // Test readiness under the same mutex Stop uses to retire the interface.
     // A pre-lock check allowed a blocked sender to dereference a freed g.intf.
     pthread_mutex_lock(&g.ep1Mutex);
-    if (!g.running || !g.intf || !g.pipeBulkOut) {
+    if (!(g.running || g.linkUp) || !g.intf || !g.pipeBulkOut) {
         pthread_mutex_unlock(&g.ep1Mutex);
         return -1;
     }
@@ -1412,7 +1437,9 @@ static void SignalStart(int result)
     pthread_mutex_unlock(&g.startMutex);
 }
 
-static int OpenAndConfigure(void)
+// Opens the device and interface, finds the pipes and reads the device info.
+// Shared by the streaming session and the device link.
+static int OpenInterface(void)
 {
     uint16_t pid = 0, rel = 0;
     DevIf dev = FindDevice(&pid, &rel);
@@ -1494,7 +1521,16 @@ static int OpenAndConfigure(void)
 
     uint8_t reply[512];
     UInt32  got = 0;
-    Ep1Cmd(EP1_CMD_GET_DEVICE_INFO, NULL, 0, reply, sizeof(reply), &got);
+    if (Ep1Cmd(EP1_CMD_GET_DEVICE_INFO, NULL, 0, reply, sizeof(reply), &got) == 0 && got >= 3)
+        g.fwVersion = (uint16_t)(reply[1] | reply[2] << 8);
+    return 0;
+}
+
+static int OpenAndConfigure(void)
+{
+    if (OpenInterface() != 0) return -1;
+    uint8_t reply[512];
+    UInt32  got = 0;
 
     int rc = RateCode(g.rate);
     if (rc < 0) { SetStatus("bad-rate"); return -1; }
@@ -2015,6 +2051,23 @@ void A8DJ_UsbPrepare(void)
     else { g.prepBusy = 0; g.prepDone = 1; }
 }
 
+static void CloseInterface(void)
+{
+    pthread_mutex_lock(&g.ep1Mutex);
+    if (g.intf) {
+        (*g.intf)->SetAlternateInterface(g.intf, 0);
+        (*g.intf)->USBInterfaceClose(g.intf);
+        (*g.intf)->Release(g.intf);
+        g.intf = NULL;
+    }
+    if (g.dev) {
+        (*g.dev)->USBDeviceClose(g.dev);
+        (*g.dev)->Release(g.dev);
+        g.dev = NULL;
+    }
+    pthread_mutex_unlock(&g.ep1Mutex);
+}
+
 // Clears only what belongs to one streaming session; the rings, the mutexes and
 // the prepare state must survive.
 static void ResetSession(void)
@@ -2086,6 +2139,8 @@ int A8DJ_UsbStart(double inRate)
     // has to stay short so StartIO does not look hung to CoreAudio.
     if (g.prepBusy || !g.prepDone) return -1;
 
+    // The streaming session opens the interface itself.
+    A8DJ_UsbLinkDown();
     ResetSession();
     g.rate = (int)inRate;
     if (!g.buffersReady) { SetStatus("no-memory"); return -1; }
@@ -2151,19 +2206,7 @@ void A8DJ_UsbStop(void)
         if (g.runLoop) { CFRelease(g.runLoop); g.runLoop = NULL; }
     }
 
-    pthread_mutex_lock(&g.ep1Mutex);
-    if (g.intf) {
-        (*g.intf)->SetAlternateInterface(g.intf, 0);
-        (*g.intf)->USBInterfaceClose(g.intf);
-        (*g.intf)->Release(g.intf);
-        g.intf = NULL;
-    }
-    if (g.dev) {
-        (*g.dev)->USBDeviceClose(g.dev);
-        (*g.dev)->Release(g.dev);
-        g.dev = NULL;
-    }
-    pthread_mutex_unlock(&g.ep1Mutex);
+    CloseInterface();
     if (strcmp(A8DJ_UsbStatus(), "streaming") == 0) SetStatus("stopped");
     PublishStatus();
 }
@@ -2236,3 +2279,5 @@ void A8DJ_UsbWritePlayback(const Float32 *inBuf, uint64_t inStartFrame, uint32_t
     g.lastWriteFrame = inStartFrame;
     g.lastWriteEnd = inStartFrame + inFrames;
 }
+
+#include "device_link_inc.h"

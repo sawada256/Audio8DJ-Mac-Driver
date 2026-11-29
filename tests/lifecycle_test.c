@@ -13,6 +13,7 @@ static uint64_t clockFrames, clockHost, clockSeed;
 static int captures, playbacks;
 static int restartAllowed;
 static int timingChanges;
+static int linkUps, linkDowns, polls, controlChanges, controlSets;
 static void Flush(void *u) { (void)u; } // a rate change restarts USB under running clients
 static UInt32 Scalar(AudioObjectID object, AudioObjectPropertySelector selector)
 {
@@ -38,6 +39,9 @@ static OSStatus Changed(AudioServerPlugInHostRef host, AudioObjectID object,
     } else if (addresses[0].mSelector == kAudioDevicePropertyLatency) {
         assert(count == 4 && addresses[2].mSelector == kAudioDevicePropertySafetyOffset);
         timingChanges++;
+    } else if (addresses[0].mSelector == kA8DJPropertyControl) {
+        assert(count == 1 && object == kObjectID_Device);
+        controlChanges++;
     } else if (addresses[0].mSelector == kAudioDevicePropertyDeviceIsAlive) {
         assert(Scalar(kObjectID_Device, kAudioDevicePropertyDeviceIsAlive) == 0);
         deadChanges++;
@@ -75,6 +79,17 @@ uint32_t A8DJ_UsbSafetyOffsetFrames(double r, int in) { return in ? 2 * A8DJ_Usb
     : A8DJ_UsbOutputLeadFrames(r) + A8DJ_UsbTransferFrames(r); }
 uint32_t A8DJ_UsbDeviceLatencyFrames(double r, int in) { return (uint32_t)(r * (in ? .0005 : .001)); }
 const char *A8DJ_UsbStatus(void) { return "test"; }
+static unsigned controlGen;
+static A8DJ_Control control, lastSet;
+static int controlKnown = 1;
+void A8DJ_UsbLinkUp(void) { linkUps++; }
+void A8DJ_UsbLinkDown(void) { linkDowns++; }
+int A8DJ_UsbLinkActive(void) { return linkUps > linkDowns; }
+int A8DJ_UsbControlGet(A8DJ_Control *out) { if (!controlKnown) return -1; *out = control; return 0; }
+int A8DJ_UsbControlSet(A8DJ_Control c) { controlSets++; lastSet = c; control = c; return 0; }
+void A8DJ_UsbControlPoll(void) { polls++; }
+unsigned A8DJ_UsbControlGeneration(void) { return controlGen; }
+uint16_t A8DJ_UsbFirmwareVersion(void) { return 0x0018; }
 
 static void CheckPresence(Boolean present)
 {
@@ -310,6 +325,27 @@ int main(void)
     Float64 rateBefore = gSampleRate;
     assert(Audio8DJ_PerformDeviceConfigurationChange(gDriverRef, kObjectID_Device, 1, NULL) == 0);
     assert(gSampleRate == rateBefore);
+    // Idle and present: the device link is kept up and the controls polled.
+    int ups = linkUps, downs = linkDowns, pollsBefore = polls;
+    RefreshPresence();
+    assert(linkUps == ups + 1 && polls == pollsBefore + 1);
+    gIORunningCount = 1;
+    RefreshPresence();                              // streaming owns USB: no link
+    assert(linkUps == ups + 1);
+    gIORunningCount = 0;
+    // A control change on the device reaches CoreAudio listeners once.
+    controlGen++;
+    RefreshPresence();
+    RefreshPresence();
+    dispatch_sync_f(gNotifyQueue, NULL, Flush);
+    assert(controlChanges == 1);
+    // Unplug takes the link down before the USB session is stopped.
+    uint64_t savedID = deviceID;
+    deviceID = 0;
+    RefreshPresence();
+    assert(linkDowns == downs + 1);
+    deviceID = savedID;
+    RefreshPresence(); RefreshPresence();
     gIORunningCount = savedRunning;
     TestClockAndIO();
     puts("PASS: presence, UID, notifications, replug, clients, start failure, rate, 1000 switches, config reload, clock jitter and IO validation");

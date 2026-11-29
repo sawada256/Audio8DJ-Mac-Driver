@@ -10,6 +10,7 @@
 
 #include <CoreAudio/CoreAudioTypes.h>
 #include <stdint.h>
+#include "a8dj_control.h"
 
 #define A8DJ_CHANNELS  8
 
@@ -54,6 +55,25 @@ uint32_t A8DJ_UsbSafetyOffsetFrames(double inRate, int isInput);
 // kAudioDevicePropertyLatency: delay outside the published timeline
 // (converters, device FIFO). Never includes the queue lead.
 uint32_t A8DJ_UsbDeviceLatencyFrames(double inRate, int isInput);
+
+// Device link: keeps the interface and EP1 open while no stream runs, so
+// MIDI and the input controls work without audio. Up is a no-op while
+// streaming, already up, or without ready hardware; the stream takes the
+// interface over by calling Down first. Same serialization as PollDevice.
+void A8DJ_UsbLinkUp(void);
+void A8DJ_UsbLinkDown(void);
+int  A8DJ_UsbLinkActive(void);
+
+// Input controls (EP1 READ_IO / WRITE_IO). Get returns 0 once a READ_IO reply
+// has been seen. Set validates, writes the device and remembers the state;
+// -1 when invalid or no link/stream. Poll asks the device for its state,
+// restores the saved state once per connection and persists changes; call it
+// from the presence thread. Generation bumps on every change.
+int      A8DJ_UsbControlGet(A8DJ_Control *out);
+int      A8DJ_UsbControlSet(A8DJ_Control c);
+void     A8DJ_UsbControlPoll(void);
+unsigned A8DJ_UsbControlGeneration(void);
+uint16_t A8DJ_UsbFirmwareVersion(void);
 
 // Short human-readable state, surfaced through the device name while bringing
 // the driver up.
