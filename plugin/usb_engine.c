@@ -1937,23 +1937,33 @@ static int SameStamp(ConfigStamp a, ConfigStamp b)
            a.mtime.tv_sec == b.mtime.tv_sec && a.mtime.tv_nsec == b.mtime.tv_nsec;
 }
 
+// Comment lines, also indented ones, carry nothing. The app parses the same way.
+static int IsCommentLine(const char *line)
+{
+    line += strspn(line, " \t");
+    return *line == '#';
+}
+
 // Presets first, then individual keys, wherever they sit in the file:
 // set-latency.sh appends the preset line after any tuning keys.
 static void ApplyPreset(const char *line)
 {
-    if (strstr(line, "preset=safe"))      { ApplyProfile(16, 4); gInMarginUs = -1; }
-    else if (strstr(line, "preset=mid"))  { ApplyProfile(16, 3); gInMarginUs = -1; }
-    else if (strstr(line, "preset=low"))  { ApplyProfile(8, 4); gInMarginUs = -1; }
+    char name[16];
+    if (IsCommentLine(line) || sscanf(line, " preset = %15s", name) != 1) return;
+    if (strcmp(name, "safe") == 0)      { ApplyProfile(16, 4); gInMarginUs = -1; }
+    else if (strcmp(name, "mid") == 0)  { ApplyProfile(16, 3); gInMarginUs = -1; }
+    else if (strcmp(name, "low") == 0)  { ApplyProfile(8, 4); gInMarginUs = -1; }
     // Measured on a loopback (48 kHz): 6.7 ms round trip at a 32-frame
     // buffer, no dropouts in 5 minutes. 3 ms is the shortest queue that
     // schedules at all, and 0.5 ms is the smallest input slack that held
     // (0.25 ms left one frame to spare; 0 starved).
-    else if (strstr(line, "preset=fast")) { ApplyProfile(8, 3); gInMarginUs = 500; }
+    else if (strcmp(name, "fast") == 0) { ApplyProfile(8, 3); gInMarginUs = 500; }
 }
 
 static void ApplyKey(const char *line)
 {
     int v = 0;
+    if (IsCommentLine(line)) return;
     if (sscanf(line, " uframes = %d", &v) == 1)                ApplyProfile(v, gNbuf);
     else if (sscanf(line, " nbuf = %d", &v) == 1)              ApplyProfile(gUframes, v);
     else if (sscanf(line, " in_margin_us = %d", &v) == 1)      gInMarginUs = ClampUs(v);

@@ -17,6 +17,7 @@ Dieses Protokoll klärt die offenen Gerätefragen aus dem Design (`PLAN/…-desi
 
 | # | Befehl / Aktion | Erwartet |
 |---|---|---|
+| 0 | `a8dj-ctl usb` (öffnet das Gerät nicht) | Liste der Interfaces/Alt-Settings mit Endpunkten. **Notieren:** letzte Zeile `EP1 (MIDI/control) on alt 0: yes/no`. Bei `yes` kann der Treiber im Leerlauf ohne reservierte Audio-Bandbreite laufen |
 | 1 | `a8dj-ctl status` | `connected 1`, `midi 1`, `streaming 0`, `firmware` ≠ 0, `uframes 8`, `nbuf 3` |
 | 2 | `a8dj-ctl get` | `known 1`, `mode` passend zur LED (grün = 0 TC Vinyl, gelb = 1 CD/Line, orange = 2 Phono) |
 | 3 | `a8dj-ctl watch` laufen lassen, Modus-Schalter am Gerät drücken | Innerhalb von ≤ 0,5 s erscheint ein neuer Block mit geändertem `mode` |
@@ -38,6 +39,7 @@ Dieses Protokoll klärt die offenen Gerätefragen aus dem Design (`PLAN/…-desi
 
 | # | Mac / macOS | Ergebnis | Notiz |
 |---|---|---|---|
+| 0 | | | EP1 auf alt 0? |
 | 1 | | | |
 | 2 | | | |
 | 3 | | | |

@@ -9,9 +9,12 @@
 //   a8dj-ctl set mode=tc-vinyl|tc-cd|phono [liftVinyl=0|1] [liftCdLine=0|1] [liftPhono=0|1] [lock=0|1]
 //   a8dj-ctl watch
 //   a8dj-ctl midiloop      (MIDI OUT cabled to MIDI IN, no audio app needed)
+//   a8dj-ctl usb           (interfaces/endpoints per alt setting; read-only, no open)
 
 #include <CoreAudio/CoreAudio.h>
 #include <CoreMIDI/CoreMIDI.h>
+#include <IOKit/IOCFPlugIn.h>
+#include <IOKit/usb/IOUSBLib.h>
 #include <dispatch/dispatch.h>
 #include <mach/mach_time.h>
 #include <stdio.h>
@@ -221,10 +224,62 @@ static int MidiLoop(void)
     return gEchoes == 10 ? 0 : 1;
 }
 
+// Lists every alternate setting with its endpoints from the configuration
+// descriptor. Reading the descriptor does not open the device, so this works
+// while the driver owns it. Answers whether EP1 (MIDI/control) exists on alt
+// setting 0, which would let the idle link avoid reserving isochronous bandwidth.
+static int UsbDescriptors(void)
+{
+    CFMutableDictionaryRef match = IOServiceMatching(kIOUSBDeviceClassName);
+    int vid = 0x17CC, pid = 0x1978;
+    CFNumberRef v = CFNumberCreate(NULL, kCFNumberIntType, &vid);
+    CFNumberRef p = CFNumberCreate(NULL, kCFNumberIntType, &pid);
+    CFDictionarySetValue(match, CFSTR(kUSBVendorID), v);
+    CFDictionarySetValue(match, CFSTR(kUSBProductID), p);
+    CFRelease(v); CFRelease(p);
+    io_service_t svc = IOServiceGetMatchingService(MACH_PORT_NULL, match);
+    if (!svc) { fprintf(stderr, "Audio 8 DJ (17cc:1978) not on the bus (firmware not loaded yet?)\n"); return 1; }
+    IOCFPlugInInterface **plug = NULL;
+    SInt32 score = 0;
+    IOUSBDeviceInterface **dev = NULL;
+    kern_return_t kr = IOCreatePlugInInterfaceForService(svc, kIOUSBDeviceUserClientTypeID,
+                                                         kIOCFPlugInInterfaceID, &plug, &score);
+    IOObjectRelease(svc);
+    if (kr != KERN_SUCCESS || !plug) { fprintf(stderr, "no device plug-in (%d)\n", kr); return 1; }
+    (*plug)->QueryInterface(plug, CFUUIDGetUUIDBytes(kIOUSBDeviceInterfaceID), (LPVOID *)&dev);
+    (*plug)->Release(plug);
+    if (!dev) { fprintf(stderr, "no device interface\n"); return 1; }
+
+    IOUSBConfigurationDescriptorPtr cfg = NULL;
+    if ((*dev)->GetConfigurationDescriptorPtr(dev, 0, &cfg) != kIOReturnSuccess || !cfg) {
+        fprintf(stderr, "no configuration descriptor\n");
+        (*dev)->Release(dev);
+        return 1;
+    }
+    static const char *const kinds[] = { "control", "isochronous", "bulk", "interrupt" };
+    const uint8_t *d = (const uint8_t *)cfg, *end = d + USBToHostWord(cfg->wTotalLength);
+    int alt = -1, ep1InOnAlt0 = 0, ep1OutOnAlt0 = 0;
+    while (d + 2 <= end && d[0] >= 2 && d + d[0] <= end) {
+        if (d[1] == kUSBInterfaceDesc && d[0] >= 9) {
+            alt = d[3];
+            printf("interface %u alt %u: %u endpoints\n", d[2], d[3], d[4]);
+        } else if (d[1] == kUSBEndpointDesc && d[0] >= 7) {
+            unsigned addr = d[2], kind = d[3] & 3, size = (unsigned)(d[4] | d[5] << 8) & 0x7FF;
+            printf("  ep 0x%02x %-3s %-11s max %u\n", addr, (addr & 0x80) ? "in" : "out", kinds[kind], size);
+            if (alt == 0 && addr == 0x81) ep1InOnAlt0 = 1;
+            if (alt == 0 && addr == 0x01) ep1OutOnAlt0 = 1;
+        }
+        d += d[0];
+    }
+    (*dev)->Release(dev);
+    printf("EP1 (MIDI/control) on alt 0: %s\n", ep1InOnAlt0 && ep1OutOnAlt0 ? "yes" : "no");
+    return 0;
+}
+
 static int Usage(void)
 {
     fprintf(stderr,
-        "usage: a8dj-ctl status | get | raw | watch | midiloop\n"
+        "usage: a8dj-ctl status | get | raw | watch | midiloop | usb\n"
         "       a8dj-ctl set mode=tc-vinyl|tc-cd|phono [liftVinyl=0|1] [liftCdLine=0|1] [liftPhono=0|1] [lock=0|1]\n");
     return 2;
 }
@@ -233,6 +288,7 @@ int main(int argc, char **argv)
 {
     if (argc < 2) return Usage();
     if (strcmp(argv[1], "midiloop") == 0) return MidiLoop();
+    if (strcmp(argv[1], "usb") == 0) return UsbDescriptors();
     AudioObjectID dev = FindDevice();
     if (dev == kAudioObjectUnknown) {
         fprintf(stderr, "%s not found in CoreAudio (driver installed? device connected?)\n", kDeviceUID);

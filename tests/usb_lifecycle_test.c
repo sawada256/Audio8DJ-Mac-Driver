@@ -811,6 +811,22 @@ static void TestLinkBackoff(void)
     assert(LinkMayTry(0.0));
 }
 
+// Driver and app must read the config the same way: indented comments are
+// comments, and only a real "preset=" key selects a preset.
+static void TestConfigComments(void)
+{
+    LoadConfig();                                    // fast
+    ApplyPreset("  # preset=safe\n");
+    ApplyPreset("notpreset=safe\n");
+    ApplyPreset("preset=safest\n");
+    assert(gUframes == 8 && gNbuf == 3 && gInMarginUs == 500);
+    ApplyKey("\t# nbuf=4\n");
+    assert(gNbuf == 3);
+    ApplyPreset("  preset = low\n");
+    assert(gUframes == 8 && gNbuf == 4 && gInMarginUs == -1);
+    LoadConfig();
+}
+
 static void TestDefaultIsFast(void)
 {
     // No config file: the engine must come up on the measured fast profile.
@@ -871,5 +887,6 @@ int main(int argc, char **argv)
     TestPollDoesNotPostReader();
     TestStateFileIsOpenedSafely();
     TestLinkBackoff();
+    TestConfigComments();
     puts("PASS: startup cancellation, stale/quarantined buffers, MIDI ownership, audio bounds, coherent clock, IN loss/gaps, graded resync and recovery, clock filter, capture past end, conversion, diagnostics, signed margins, idle output, default fast profile, MIDI and control without streaming, link handover");
 }

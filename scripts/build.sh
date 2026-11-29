@@ -8,7 +8,7 @@ for name in a8dj-midid a8dj-audio a8dj-loopback a8dj-ctl; do
         a8dj-midid) frameworks=(-framework CoreMIDI -framework CoreFoundation) ;;
         a8dj-audio) frameworks=(-framework CoreAudio -framework CoreFoundation) ;;
         a8dj-loopback) frameworks=(-framework CoreAudio -framework CoreFoundation -framework Accelerate) ;;
-        a8dj-ctl) frameworks=(-framework CoreAudio -framework CoreMIDI -framework CoreFoundation) ;;
+        a8dj-ctl) frameworks=(-framework CoreAudio -framework CoreMIDI -framework CoreFoundation -framework IOKit) ;;
         a8dj) frameworks=(-framework IOKit -framework CoreFoundation) ;;
     esac
     clang -O2 -Wall -Wextra -Wno-deprecated-declarations \
