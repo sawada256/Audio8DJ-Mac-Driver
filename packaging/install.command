@@ -25,8 +25,8 @@ if [ "${1:-}" = --dry-run ]; then
     exit 0
 fi
 major=$(sw_vers -productVersion | cut -d. -f1)
-if [ "$major" -lt 12 ]; then
-    echo 'macOS 12以降が必要です。' >&2; exit 1
+if [ "$major" -lt 11 ]; then
+    echo 'macOS 11以降が必要です。' >&2; exit 1
 fi
 case "$(uname -m)" in arm64|x86_64) ;; *) echo '未対応のCPUです。' >&2; exit 1 ;; esac
 echo 'Audio 8 DJの音声・MIDIをインストールします。Mac全体の音声が一時停止します。'

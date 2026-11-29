@@ -109,12 +109,12 @@ def main():
     resources.mkdir()
     (resources / 'ReadMe.html').write_text('''<!doctype html><html lang="ja"><meta charset="utf-8">
 <h1>Audio 8 DJ Mac Driver</h1>
-<p>Audio 8 DJ用の非公式オーディオ・MIDIドライバー。macOS 12以降。</p>
+<p>Audio 8 DJ用の非公式オーディオ・MIDIドライバー。macOS 11以降。</p>
 <p>DAWを終了してください。導入時にMac全体の音声が一時停止します。再ビルド不要です。</p>
 <p>MIDIはログインユーザーのバックグラウンドエージェントを使用します。必要に応じてシステム設定のログイン項目で実行を許可してください。</p>
 <p>Developer ID署名・Apple公証はありません。同梱ファームウェアはMIT対象外です。</p>
 <h2>English</h2>
-<p>Unofficial audio/MIDI driver for Audio 8 DJ, targeting macOS 12 or later.</p>
+<p>Unofficial audio/MIDI driver for Audio 8 DJ, targeting macOS 11 or later.</p>
 <p>Quit your DAW first; installation briefly interrupts system audio. No rebuilding required.</p>
 <p>MIDI uses a per-user background agent. Allow background activity in System Settings if required.</p>
 <p>No Developer ID signature or Apple notarization. Bundled firmware is excluded from MIT.</p>
@@ -130,7 +130,7 @@ def main():
 <title>Audio 8 DJ Apple Silicon 互換ドライバー {VERSION}</title>
 <options customize="never" require-scripts="false" hostArchitectures="arm64,x86_64"/>
 <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
-<volume-check><allowed-os-versions><os-version min="12.0"/></allowed-os-versions></volume-check>
+<volume-check><allowed-os-versions><os-version min="11.0"/></allowed-os-versions></volume-check>
 <readme file="ReadMe.html" mime-type="text/html"/>
 <license file="License.txt" mime-type="text/plain"/>
 <choices-outline><line choice="default"/></choices-outline>

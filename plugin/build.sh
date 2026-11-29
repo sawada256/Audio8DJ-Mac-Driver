@@ -17,7 +17,7 @@ cp Info.plist "$BUNDLE/Contents/Info.plist"
 clang -bundle \
       -arch arm64 -arch x86_64 \
       -O2 -Wall -Wextra \
-      -mmacosx-version-min=12.0 \
+      -mmacosx-version-min=11.0 -Werror=unguarded-availability-new \
       -framework CoreFoundation -framework CoreAudio -framework IOKit \
       -o "$BUNDLE/Contents/MacOS/Audio8DJ" \
       Audio8DJ.c usb_engine.c midi.c

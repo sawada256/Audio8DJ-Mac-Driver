@@ -11,7 +11,7 @@ for name in a8dj-midid a8dj-audio a8dj-loopback; do
         a8dj) frameworks=(-framework IOKit -framework CoreFoundation) ;;
     esac
     clang -O2 -Wall -Wextra -Wno-deprecated-declarations \
-        -arch arm64 -arch x86_64 -mmacosx-version-min=12.0 -Iplugin \
+        -arch arm64 -arch x86_64 -mmacosx-version-min=11.0 -Iplugin \
         -o "build/bin/$name" "tools/$name.c" "${frameworks[@]}"
     codesign --force --sign - --timestamp=none "build/bin/$name"
 done

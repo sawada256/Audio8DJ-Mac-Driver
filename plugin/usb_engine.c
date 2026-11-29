@@ -457,13 +457,14 @@ static CFMutableDictionaryRef DeviceMatching(void)
     return match;
 }
 
+// MACH_PORT_NULL selects the default main port; kIOMainPortDefault needs macOS 12.
 static DevIf FindDevice(uint16_t *outPid, uint16_t *outRel)
 {
     CFMutableDictionaryRef match = DeviceMatching();
     if (!match) return NULL;
 
     io_iterator_t iter = IO_OBJECT_NULL;
-    if (IOServiceGetMatchingServices(kIOMainPortDefault, match, &iter) != KERN_SUCCESS)
+    if (IOServiceGetMatchingServices(MACH_PORT_NULL, match, &iter) != KERN_SUCCESS)
         return NULL;
 
     DevIf found = NULL;
@@ -505,7 +506,7 @@ static uint64_t ReadyDeviceID(int *needsFirmware)
     CFMutableDictionaryRef match = DeviceMatching();
     if (!match) return 0;
     io_iterator_t iter = IO_OBJECT_NULL;
-    if (IOServiceGetMatchingServices(kIOMainPortDefault, match, &iter) != KERN_SUCCESS)
+    if (IOServiceGetMatchingServices(MACH_PORT_NULL, match, &iter) != KERN_SUCCESS)
         return 0;
     uint64_t identity = 0;
     io_service_t svc;
