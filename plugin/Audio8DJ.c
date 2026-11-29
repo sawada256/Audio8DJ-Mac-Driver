@@ -21,11 +21,11 @@
 
 #pragma mark - Configuration
 
-#define kDeviceUID          "Audio8DJ:0"
-#define kDeviceModelUID     "Audio8DJ:Model"
-#define kDeviceName         "Audio 8 DJ"
+#define kDeviceUID          "hnAudio8DJ:0"
+#define kDeviceModelUID     "hnAudio8DJ:Model"
+#define kDeviceName         "hn Audio 8 DJ"
 #define kManufacturerName   "Native Instruments"
-#define kBoxUID             "Audio8DJ:Box"
+#define kBoxUID             "hnAudio8DJ:Box"
 
 // The hardware is 8 analogue in / 8 analogue out.
 #define kChannelsPerDirection   8

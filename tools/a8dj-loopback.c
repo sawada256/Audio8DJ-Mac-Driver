@@ -141,7 +141,7 @@ static AudioObjectID FindDevice(void)
         AudioObjectPropertyAddress u = { kAudioDevicePropertyDeviceUID,
             kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
         if (AudioObjectGetPropertyData(ids[i], &u, 0, NULL, &s, &uid) || !uid) continue;
-        Boolean match = CFStringCompare(uid, CFSTR("Audio8DJ:0"), 0) == kCFCompareEqualTo;
+        Boolean match = CFStringCompare(uid, CFSTR("hnAudio8DJ:0"), 0) == kCFCompareEqualTo;
         CFRelease(uid);
         if (match) return ids[i];
     }

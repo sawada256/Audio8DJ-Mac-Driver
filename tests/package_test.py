@@ -9,7 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = (ROOT / 'VERSION').read_text().strip()
-NAME = f'Audio8DJ-Mac-Driver-{VERSION}'
+NAME = f'hnAudio8DJ-{VERSION}'
 
 
 def run(*args, cwd=None, ok=True):
@@ -54,20 +54,20 @@ with tempfile.TemporaryDirectory(prefix='a8dj-package-test-') as tmp:
     assert files(payloads[0]) == files(release / 'payload'), 'ZIP/PKG payload mismatch'
     payload = payloads[0]
     expected = {
-        'Library/Audio/Plug-Ins/HAL/Audio8DJ.driver/Contents/Info.plist',
-        'Library/Audio/Plug-Ins/HAL/Audio8DJ.driver/Contents/MacOS/Audio8DJ',
-        'Library/Audio/Plug-Ins/HAL/Audio8DJ.driver/Contents/_CodeSignature/CodeResources',
-        'Library/LaunchAgents/com.sawada.audio8dj.midid.plist',
-        'Library/Application Support/Audio8DJ/manage.sh',
-        'Library/Application Support/Audio8DJ/README.txt',
+        'Library/Audio/Plug-Ins/HAL/hnAudio8DJ.driver/Contents/Info.plist',
+        'Library/Audio/Plug-Ins/HAL/hnAudio8DJ.driver/Contents/MacOS/Audio8DJ',
+        'Library/Audio/Plug-Ins/HAL/hnAudio8DJ.driver/Contents/_CodeSignature/CodeResources',
+        'Library/LaunchAgents/de.hn-worx.a8dj.midid.plist',
+        'Library/Application Support/hnAudio8DJ/manage.sh',
+        'Library/Application Support/hnAudio8DJ/README.txt',
         'usr/local/bin/a8dj-midid',
     }
     assert set(files(payload)) == expected
-    for binary in ('Library/Audio/Plug-Ins/HAL/Audio8DJ.driver/Contents/MacOS/Audio8DJ',
+    for binary in ('Library/Audio/Plug-Ins/HAL/hnAudio8DJ.driver/Contents/MacOS/Audio8DJ',
                    'usr/local/bin/a8dj-midid'):
         run('lipo', payload / binary, '-verify_arch', 'arm64', 'x86_64')
         run('codesign', '--verify', '--strict', payload / binary)
-    config = plistlib.loads((payload / 'Library/LaunchAgents/com.sawada.audio8dj.midid.plist').read_bytes())
+    config = plistlib.loads((payload / 'Library/LaunchAgents/de.hn-worx.a8dj.midid.plist').read_bytes())
     assert config['ProgramArguments'] == ['/usr/local/bin/a8dj-midid']
     assert config['LimitLoadToSessionType'] == 'Aqua'
     assert 'UserName' not in config  # user LaunchAgent, not root daemon

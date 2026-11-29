@@ -14,10 +14,10 @@ DIST = ROOT / 'dist'
 VERSION = (ROOT / 'VERSION').read_text().strip()
 if not re.fullmatch(r'\d+\.\d+\.\d+', VERSION):
     raise SystemExit('VERSION must be major.minor.patch')
-NAME = f'Audio8DJ-Mac-Driver-{VERSION}'
+NAME = f'hnAudio8DJ-{VERSION}'
 STAGE = BUILD / 'release' / NAME
 PAYLOAD = STAGE / 'payload'
-IDENTIFIER = 'com.sawada.audio8dj.installer'
+IDENTIFIER = 'de.hn-worx.a8dj.installer'
 
 
 def run(*args):
@@ -37,7 +37,7 @@ def sha(path):
 
 
 def main():
-    bundle = BUILD / 'Audio8DJ.driver'
+    bundle = BUILD / 'hnAudio8DJ.driver'
     midi = BUILD / 'bin/a8dj-midid'
     info = plistlib.loads((bundle / 'Contents/Info.plist').read_bytes())
     if info['CFBundleShortVersionString'] != VERSION:
@@ -49,17 +49,17 @@ def main():
         shutil.rmtree(STAGE)
     STAGE.mkdir(parents=True)
     DIST.mkdir(exist_ok=True)
-    copy(bundle, PAYLOAD / 'Library/Audio/Plug-Ins/HAL/Audio8DJ.driver')
+    copy(bundle, PAYLOAD / 'Library/Audio/Plug-Ins/HAL/hnAudio8DJ.driver')
     copy(midi, PAYLOAD / 'usr/local/bin/a8dj-midid')
-    copy(ROOT / 'packaging/com.sawada.audio8dj.midid.plist',
-         PAYLOAD / 'Library/LaunchAgents/com.sawada.audio8dj.midid.plist')
-    support = PAYLOAD / 'Library/Application Support/Audio8DJ'
+    copy(ROOT / 'packaging/de.hn-worx.a8dj.midid.plist',
+         PAYLOAD / 'Library/LaunchAgents/de.hn-worx.a8dj.midid.plist')
+    support = PAYLOAD / 'Library/Application Support/hnAudio8DJ'
     copy(ROOT / 'packaging/manage.sh', support / 'manage.sh')
     (support / 'README.txt').write_text(
         'Audio 8 DJ Apple Silicon compatibility driver\n'
         f'Version {VERSION}; unsigned installer, ad-hoc signed binaries.\n'
         'Uninstall (interrupts system audio):\n'
-        "sudo bash '/Library/Application Support/Audio8DJ/manage.sh' uninstall\n"
+        "sudo bash '/Library/Application Support/hnAudio8DJ/manage.sh' uninstall\n"
         'Backups and latency settings are preserved.\n')
     for name in ('install.command', 'uninstall.command'):
         copy(ROOT / 'packaging' / name, STAGE / name)
@@ -119,7 +119,7 @@ def main():
 <p>MIDI uses a per-user background agent. Allow background activity in System Settings if required.</p>
 <p>No Developer ID signature or Apple notarization. Bundled firmware is excluded from MIT.</p>
 <p>削除 / Uninstall:</p>
-<pre>sudo bash '/Library/Application Support/Audio8DJ/manage.sh' uninstall</pre>
+<pre>sudo bash '/Library/Application Support/hnAudio8DJ/manage.sh' uninstall</pre>
 </html>''')
     # Include both the original-code license and the firmware exclusion in UI.
     (resources / 'License.txt').write_text((ROOT / 'LICENSE').read_text() + '\n\n' +

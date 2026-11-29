@@ -2,9 +2,9 @@
 set -euo pipefail
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 cd "$(dirname "$0")"
-manager='/Library/Application Support/Audio8DJ/manage.sh'
+manager='/Library/Application Support/hnAudio8DJ/manage.sh'
 if [ ! -f "$manager" ]; then
-    manager="$PWD/payload/Library/Application Support/Audio8DJ/manage.sh"
+    manager="$PWD/payload/Library/Application Support/hnAudio8DJ/manage.sh"
 fi
 if [ ! -f "$manager" ]; then
     echo 'アンインストーラーがありません。配布ZIPを展開して実行してください。' >&2; exit 1

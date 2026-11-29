@@ -74,9 +74,9 @@ static void ReportChannels(AudioObjectID dev, AudioObjectPropertyScope scope, co
 
 int main(void)
 {
-    AudioObjectID dev = FindDevice("Audio8DJ:0");
+    AudioObjectID dev = FindDevice("hnAudio8DJ:0");
     if (dev == kAudioObjectUnknown) {
-        fprintf(stderr, "Audio8DJ:0 が CoreAudio に見つかりません。\n");
+        fprintf(stderr, "hnAudio8DJ:0 が CoreAudio に見つかりません。\n");
         return 2;
     }
     printf("AudioObjectID : %u\n", dev);

@@ -7,30 +7,30 @@
 	<key>CFBundleExecutable</key>
 	<string>Audio8DJ</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.sawada.audio8dj.driver</string>
+	<string>de.hn-worx.a8dj.driver</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>Audio8DJ</string>
+	<string>hnAudio8DJ</string>
 	<key>CFBundlePackageType</key>
 	<string>BNDL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.1.0</string>
+	<string>0.2.0</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
 	<key>CFPlugInFactories</key>
 	<dict>
-		<key>70029561-BE26-45A0-AD21-1A5A14453981</key>
+		<key>4177630C-E5D8-499F-A79B-1A1841E564BB</key>
 		<string>Audio8DJ_Create</string>
 	</dict>
 	<key>CFPlugInTypes</key>
 	<dict>
 		<key>443ABAB8-E7B3-491A-B985-BEB9187030DB</key>
 		<array>
-			<string>70029561-BE26-45A0-AD21-1A5A14453981</string>
+			<string>4177630C-E5D8-499F-A79B-1A1841E564BB</string>
 		</array>
 	</dict>
 	<key>NSHumanReadableCopyright</key>
-	<string>Audio 8 DJ userspace driver</string>
+	<string>hn Audio 8 DJ userspace driver (fork of sawada256/Audio8DJ-Mac-Driver)</string>
 </dict>
 </plist>

@@ -8,7 +8,7 @@ set -eu
 
 cd "$(dirname "$0")"
 
-BUNDLE=../build/Audio8DJ.driver
+BUNDLE=../build/hnAudio8DJ.driver
 rm -rf "$BUNDLE"
 mkdir -p "$BUNDLE/Contents/MacOS"
 

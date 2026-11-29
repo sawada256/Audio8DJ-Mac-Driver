@@ -115,21 +115,21 @@ int main(int argc, char **argv)
             fcntl(gWake[i], F_SETFD, FD_CLOEXEC) < 0) return 1;
     }
 
-    OSStatus e = MIDIClientCreate(CFSTR("Audio 8 DJ"), NULL, NULL, &gClient);
+    OSStatus e = MIDIClientCreate(CFSTR("hn Audio 8 DJ"), NULL, NULL, &gClient);
     if (e != noErr) {
         fprintf(stderr, "MIDIClientCreate 失敗: %d\n", (int)e);
         return 1;
     }
-    e = MIDISourceCreate(gClient, CFSTR("Audio 8 DJ MIDI IN"), &gSource);
+    e = MIDISourceCreate(gClient, CFSTR("hn Audio 8 DJ MIDI In"), &gSource);
     if (e != noErr) fprintf(stderr, "MIDISourceCreate 失敗: %d\n", (int)e);
-    e = MIDIDestinationCreate(gClient, CFSTR("Audio 8 DJ MIDI OUT"),
+    e = MIDIDestinationCreate(gClient, CFSTR("hn Audio 8 DJ MIDI Out"),
                               DestReadProc, NULL, &gDest);
     if (e != noErr) fprintf(stderr, "MIDIDestinationCreate 失敗: %d\n", (int)e);
     if (!gSource && !gDest) return 1;
 
     ParserReset();
     printf("Audio 8 DJ MIDI エージェント起動\n");
-    printf("  仮想ポート : Audio 8 DJ MIDI IN / Audio 8 DJ MIDI OUT\n");
+    printf("  仮想ポート : hn Audio 8 DJ MIDI In / hn Audio 8 DJ MIDI Out\n");
     printf("  FIFO       : %s (受信) / %s (送信)\n", FIFO_TO_HOST, FIFO_TO_DEV);
     fflush(stdout);
 

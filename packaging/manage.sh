@@ -2,11 +2,11 @@
 # Shared by the ZIP installer and the pkg scripts. Never disables Gatekeeper.
 set -euo pipefail
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
-SUPPORT='/Library/Application Support/Audio8DJ'
-DRIVER='/Library/Audio/Plug-Ins/HAL/Audio8DJ.driver'
-AGENT='/Library/LaunchAgents/com.sawada.audio8dj.midid.plist'
+SUPPORT='/Library/Application Support/hnAudio8DJ'
+DRIVER='/Library/Audio/Plug-Ins/HAL/hnAudio8DJ.driver'
+AGENT='/Library/LaunchAgents/de.hn-worx.a8dj.midid.plist'
 BINARY='/usr/local/bin/a8dj-midid'
-LABEL='com.sawada.audio8dj.midid'
+LABEL='de.hn-worx.a8dj.midid'
 
 console_account() {
     CONSOLE_USER=$(stat -f '%Su' /dev/console)
@@ -75,7 +75,7 @@ uninstall() {
     fi
     rm -rf "$DRIVER"
     rm -f "$AGENT" "$BINARY" "$SUPPORT/manage.sh" "$SUPPORT/README.txt"
-    pkgutil --forget com.sawada.audio8dj.installer >/dev/null 2>&1 || true
+    pkgutil --forget de.hn-worx.a8dj.installer >/dev/null 2>&1 || true
     killall coreaudiod 2>/dev/null || true
     echo 'Audio 8 DJドライバーとMIDIエージェントを削除しました。'
     echo 'レイテンシ設定とBackupsフォルダは保持しました。他のログイン中ユーザーはログアウトしてください。'
