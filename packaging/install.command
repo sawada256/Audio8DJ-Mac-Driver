@@ -38,7 +38,9 @@ for destination in \
     '/Library/Audio/Plug-Ins/HAL/hnAudio8DJ.driver' \
     '/Library/Application Support/hnAudio8DJ' \
     '/Library/LaunchAgents/de.hn-worx.a8dj.midid.plist' \
-    '/usr/local/bin/a8dj-midid'; do
+    '/usr/local/bin/a8dj-midid' \
+    '/usr/local/bin/a8dj-ctl' \
+    '/usr/local/bin/a8dj-loopback'; do
     mkdir -p "$(dirname "$destination")"
     # Replace the complete bundle so obsolete files cannot survive an update.
     if [ "$destination" = /Library/Audio/Plug-Ins/HAL/hnAudio8DJ.driver ]; then

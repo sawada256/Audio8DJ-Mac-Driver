@@ -61,10 +61,13 @@ with tempfile.TemporaryDirectory(prefix='a8dj-package-test-') as tmp:
         'Library/Application Support/hnAudio8DJ/manage.sh',
         'Library/Application Support/hnAudio8DJ/README.txt',
         'usr/local/bin/a8dj-midid',
+        'usr/local/bin/a8dj-ctl',
+        'usr/local/bin/a8dj-loopback',
     }
     assert set(files(payload)) == expected
     for binary in ('Library/Audio/Plug-Ins/HAL/hnAudio8DJ.driver/Contents/MacOS/Audio8DJ',
-                   'usr/local/bin/a8dj-midid'):
+                   'usr/local/bin/a8dj-midid', 'usr/local/bin/a8dj-ctl',
+                   'usr/local/bin/a8dj-loopback'):
         run('lipo', payload / binary, '-verify_arch', 'arm64', 'x86_64')
         run('codesign', '--verify', '--strict', payload / binary)
     config = plistlib.loads((payload / 'Library/LaunchAgents/de.hn-worx.a8dj.midid.plist').read_bytes())

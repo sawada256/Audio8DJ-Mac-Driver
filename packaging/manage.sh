@@ -6,6 +6,7 @@ SUPPORT='/Library/Application Support/hnAudio8DJ'
 DRIVER='/Library/Audio/Plug-Ins/HAL/hnAudio8DJ.driver'
 AGENT='/Library/LaunchAgents/de.hn-worx.a8dj.midid.plist'
 BINARY='/usr/local/bin/a8dj-midid'
+TOOLS=('/usr/local/bin/a8dj-ctl' '/usr/local/bin/a8dj-loopback')
 LABEL='de.hn-worx.a8dj.midid'
 
 console_account() {
@@ -26,7 +27,7 @@ prepare() {
     local backup="$SUPPORT/Backups/$(date '+%Y%m%d-%H%M%S')-$$"
     mkdir -p "$backup"
     chmod 755 "$SUPPORT" "$SUPPORT/Backups"
-    for path in "$DRIVER" "$AGENT" "$BINARY"; do
+    for path in "$DRIVER" "$AGENT" "$BINARY" "${TOOLS[@]}"; do
         if [ -e "$path" ]; then
             mkdir -p "$backup$(dirname "$path")"
             ditto "$path" "$backup$path"
@@ -45,9 +46,9 @@ prepare() {
 activate() {
     chown -R root:wheel "$DRIVER"
     chmod -R go-w "$DRIVER"
-    chown root:wheel "$AGENT" "$BINARY" "$SUPPORT/manage.sh"
+    chown root:wheel "$AGENT" "$BINARY" "${TOOLS[@]}" "$SUPPORT/manage.sh"
     chmod 644 "$AGENT"
-    chmod 755 "$BINARY" "$SUPPORT/manage.sh"
+    chmod 755 "$BINARY" "${TOOLS[@]}" "$SUPPORT/manage.sh"
     killall coreaudiod 2>/dev/null || true
     if [ -n "$CONSOLE_HOME" ]; then
         stop_agent
@@ -74,7 +75,7 @@ uninstall() {
         rm -f "$CONSOLE_HOME/Library/LaunchAgents/$LABEL.plist"
     fi
     rm -rf "$DRIVER"
-    rm -f "$AGENT" "$BINARY" "$SUPPORT/manage.sh" "$SUPPORT/README.txt"
+    rm -f "$AGENT" "$BINARY" "${TOOLS[@]}" "$SUPPORT/manage.sh" "$SUPPORT/README.txt"
     pkgutil --forget de.hn-worx.a8dj.installer >/dev/null 2>&1 || true
     killall coreaudiod 2>/dev/null || true
     echo 'Audio 8 DJドライバーとMIDIエージェントを削除しました。'
