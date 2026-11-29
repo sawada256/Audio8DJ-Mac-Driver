@@ -33,6 +33,14 @@ echo 'Audio 8 DJの音声・MIDIをインストールします。Mac全体の音
 if [ "$(id -u)" -ne 0 ]; then
     exec sudo /bin/bash "$PWD/install.command"
 fi
+found=$(bash 'payload/Library/Application Support/hnAudio8DJ/manage.sh' list-conflicts)
+if [ -n "$found" ]; then
+    echo 'Andere Audio-8-DJ-Treiber gefunden (nur einer kann das Gerät bedienen):'
+    echo 'Other Audio 8 DJ drivers found (only one can drive the device):'
+    printf '%s\n' "$found" | sed 's/^/  /'
+    read -r -p 'Entfernen (mit Sicherung) und fortfahren? / Remove (backed up) and continue? [y/N] ' answer
+    case "$answer" in y|Y|j|J) ;; *) echo 'Abgebrochen. / Cancelled.'; exit 1 ;; esac
+fi
 bash 'payload/Library/Application Support/hnAudio8DJ/manage.sh' prepare
 for destination in \
     '/Library/Audio/Plug-Ins/HAL/hnAudio8DJ.driver' \

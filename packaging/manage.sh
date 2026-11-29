@@ -10,6 +10,55 @@ TOOLS=('/usr/local/bin/a8dj-ctl' '/usr/local/bin/a8dj-loopback')
 APP='/Applications/hn Audio 8 DJ.app'
 LABEL='de.hn-worx.a8dj.midid'
 
+# Other Audio 8 DJ drivers claim the same USB device; only one may be installed.
+# ROOT prefixes every path so tests can run against a fake tree.
+ROOT=${ROOT:-}
+CONFLICT_LABELS=('com.sawada.audio8dj.midid' 'org.opena8dj.midid')
+conflicts() {
+    local path
+    for path in '/Library/Audio/Plug-Ins/HAL/Audio8DJ.driver' \
+                '/Library/LaunchAgents/com.sawada.audio8dj.midid.plist' \
+                '/Library/Application Support/Audio8DJ' \
+                '/Library/Audio/Plug-Ins/HAL/OpenA8DJ.driver' \
+                '/Library/LaunchAgents/org.opena8dj.midid.plist' \
+                '/Applications/OpenA8DJ Control Center.app'; do
+        [ -e "$ROOT$path" ] && printf '%s\n' "$path"
+    done
+    # sawada's MIDI agent shares our binary name; it is only foreign next to its plist.
+    [ -e "$ROOT/Library/LaunchAgents/com.sawada.audio8dj.midid.plist" ] &&
+        [ -e "$ROOT/usr/local/bin/a8dj-midid" ] && echo '/usr/local/bin/a8dj-midid'
+    for path in "$ROOT"/usr/local/bin/opena8dj-*; do
+        [ -e "$path" ] && printf '%s\n' "${path#"$ROOT"}"
+    done
+    return 0
+}
+remove_conflicts() {
+    local found
+    found=$(conflicts)
+    [ -n "$found" ] || return 0
+    local backup="$ROOT$SUPPORT/Backups/$(date '+%Y%m%d-%H%M%S')-conflicts-$$"
+    mkdir -p "$backup"
+    if [ -z "$ROOT" ]; then
+        local label
+        for label in "${CONFLICT_LABELS[@]}"; do
+            [ -n "$CONSOLE_HOME" ] && launchctl bootout "gui/$CONSOLE_UID/$label" 2>/dev/null || true
+        done
+    fi
+    local path
+    while IFS= read -r path; do
+        mkdir -p "$backup$(dirname "$path")"
+        ditto "$ROOT$path" "$backup$path"
+    done <<<"$found"
+    # OpenA8DJ's own uninstaller also cleans up its receipts and documentation.
+    if [ -z "$ROOT" ] && [ -x /usr/local/bin/opena8dj-uninstall ]; then
+        /usr/local/bin/opena8dj-uninstall || true
+    fi
+    while IFS= read -r path; do
+        [ -e "$ROOT$path" ] && rm -rf "$ROOT$path"
+        echo "entfernt / removed: $path"
+    done <<<"$found"
+    echo "Sicherung / backup: $backup"
+}
 console_account() {
     CONSOLE_USER=$(stat -f '%Su' /dev/console)
     CONSOLE_UID=$(stat -f '%u' /dev/console)
@@ -42,6 +91,7 @@ prepare() {
         fi
     fi
     stop_agent
+    remove_conflicts
     echo "バックアップ先: $backup"
 }
 activate() {
@@ -90,13 +140,17 @@ case "${1:-}" in
         echo "対象: $AGENT"
         echo "補助ファイルとバックアップ: $SUPPORT"
         echo '音声サービスを再起動し、ログインユーザーのMIDIエージェントを起動します。'
+        conflicts | sed 's/^/entfernt (Konflikt) \/ removed (conflict): /'
         exit 0 ;;
+    list-conflicts) conflicts; exit 0 ;;
+    remove-conflicts)
+        if [ -n "$ROOT" ]; then CONSOLE_HOME=''; remove_conflicts; exit 0; fi ;;
     prepare|activate|uninstall) ;;
-    *) echo 'Usage: manage.sh prepare|activate|uninstall|--dry-run' >&2; exit 2 ;;
+    *) echo 'Usage: manage.sh prepare|activate|uninstall|list-conflicts|remove-conflicts|--dry-run' >&2; exit 2 ;;
 esac
 if [ "$(id -u)" -ne 0 ]; then
     echo '管理者権限が必要です。' >&2
     exit 1
 fi
 console_account
-"$1"
+"${1//-/_}"

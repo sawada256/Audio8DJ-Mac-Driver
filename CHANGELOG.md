@@ -1,6 +1,18 @@
 # Changelog / 変更履歴
 
-## [Unreleased]
+## [0.2.0] - hn Audio 8 DJ fork
+
+- Fork of sawada256/Audio8DJ-Mac-Driver with its own identity: device `hn Audio 8 DJ` (UID `hnAudio8DJ:0`), MIDI ports `hn Audio 8 DJ MIDI In/Out`, bundle IDs `de.hn-worx.a8dj.*`.
+- macOS 11 Big Sur is the minimum (was 12), Universal arm64 + x86_64.
+- MIDI works without audio streaming: a device link keeps the USB interface and EP1 open while no app streams; the stream takes over on StartIO.
+- Input controls: input mode (TC vinyl / TC CD-line / phono), ground lift per mode, front-panel switch lock via EP1 WRITE_IO; device state polled with READ_IO; last known state persisted (`/Users/Shared/hn-audio8dj.state`) and restored per connection.
+- Custom CoreAudio properties `'hnCT'` (control) and `'hnST'` (status) on the device.
+- Default latency profile is `fast`; `safe`/`mid`/`low` reset the input slack explicitly.
+- New tools: `a8dj-ctl` (status, get/set controls, watch, MIDI loop test); `a8dj-loopback` is now installed.
+- Menu bar app `hn Audio 8 DJ` with settings window.
+- Installer detects, backs up and removes the sawada256 and OpenA8DJ drivers.
+
+## [Unreleased upstream changes included in this fork]
 
 - 再生開始時の過負荷を修正。最初の IN 転送が届く前に StartIO を返していたため、CoreAudio が「開始時刻＝0フレーム」の仮の基準から外挿し、最初の実測基準と約 800 フレーム食い違って毎回の開始で過負荷・時刻の飛びが起きていました。最初の機器フレーム到着後に開始を返します（実機で開始時の過負荷 1→0 回）。
 - resync（転送の再スケジュール）で生じる欠落を短縮。失敗した投入の多くはまだバスより1フレーム先の予定（kIOReturnIsoTooOld）で、固定の「現在+4」で再投入して毎回 3 ms の穴を作っていました。現在+2 から順に試します。実機では該当ケースの欠落が 3 ms → 1 ms（最悪でも従来と同じ）。

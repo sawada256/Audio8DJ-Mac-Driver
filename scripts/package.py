@@ -61,7 +61,7 @@ def main():
     support = PAYLOAD / 'Library/Application Support/hnAudio8DJ'
     copy(ROOT / 'packaging/manage.sh', support / 'manage.sh')
     (support / 'README.txt').write_text(
-        'Audio 8 DJ Apple Silicon compatibility driver\n'
+        'hn Audio 8 DJ driver (fork of sawada256/Audio8DJ-Mac-Driver)\n'
         f'Version {VERSION}; unsigned installer, ad-hoc signed binaries.\n'
         'Uninstall (interrupts system audio):\n'
         "sudo bash '/Library/Application Support/hnAudio8DJ/manage.sh' uninstall\n"
@@ -70,7 +70,7 @@ def main():
         copy(ROOT / 'packaging' / name, STAGE / name)
     copy(ROOT / 'scripts/set-latency.sh', STAGE / 'set-latency.command')
     copy(ROOT / 'tools/a8dj-watch.sh', STAGE / 'watch-status.command')
-    for name in ('README.md', 'README.en.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'CHANGELOG.md'):
+    for name in ('README.md', 'README.en.md', 'README.ja.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'CHANGELOG.md'):
         copy(ROOT / name, STAGE / name)
     copy(ROOT / 'docs', STAGE / 'docs')
     copy(ROOT / 'firmware/README.md', STAGE / 'firmware/README.md')
@@ -112,8 +112,11 @@ def main():
         '--ownership', 'recommended', '--filter', r'\.DS_Store$', component)
     resources = workspace / 'resources'
     resources.mkdir()
-    (resources / 'ReadMe.html').write_text('''<!doctype html><html lang="ja"><meta charset="utf-8">
-<h1>Audio 8 DJ Mac Driver</h1>
+    (resources / 'ReadMe.html').write_text('''<!doctype html><html lang="de"><meta charset="utf-8">
+<h1>hn Audio 8 DJ</h1>
+<p><strong>Achtung:</strong> Andere Audio-8-DJ-Treiber (sawada256 Audio8DJ-Mac-Driver, OpenA8DJ) werden bei der Installation gesichert und entfernt, weil nur ein Treiber das Gerät bedienen kann. Mit „Installieren“ stimmst du dem zu. Die Sicherung liegt unter /Library/Application Support/hnAudio8DJ/Backups.</p>
+<p><strong>Note:</strong> Other Audio 8 DJ drivers (sawada256 Audio8DJ-Mac-Driver, OpenA8DJ) are backed up and removed during installation, because only one driver can drive the device. Clicking Install confirms this.</p>
+<h2>日本語</h2>
 <p>Audio 8 DJ用の非公式オーディオ・MIDIドライバー。macOS 11以降。</p>
 <p>DAWを終了してください。導入時にMac全体の音声が一時停止します。再ビルド不要です。</p>
 <p>MIDIはログインユーザーのバックグラウンドエージェントを使用します。必要に応じてシステム設定のログイン項目で実行を許可してください。</p>
@@ -132,7 +135,7 @@ def main():
     distribution = workspace / 'Distribution.xml'
     distribution.write_text(f'''<?xml version="1.0" encoding="utf-8"?>
 <installer-gui-script minSpecVersion="2">
-<title>Audio 8 DJ Apple Silicon 互換ドライバー {VERSION}</title>
+<title>hn Audio 8 DJ {VERSION}</title>
 <options customize="never" require-scripts="false" hostArchitectures="arm64,x86_64"/>
 <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
 <volume-check><allowed-os-versions><os-version min="11.0"/></allowed-os-versions></volume-check>

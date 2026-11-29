@@ -1,50 +1,44 @@
-# Audio 8 DJ Mac Driver
+# hn Audio 8 DJ
 
-[日本語](README.md) · [Installation](docs/installation.md) · [Troubleshooting](docs/troubleshooting.md)
+[Deutsch](README.md) · [日本語 (upstream)](README.ja.md) · [Hardware test](docs/hardware-test.md)
 
-An unofficial audio and MIDI driver for the Native Instruments **Audio 8 DJ**, primarily for Apple Silicon Macs. This project is not an official or endorsed Native Instruments product.
+Unofficial audio and MIDI driver for the Native Instruments **Audio 8 DJ** on macOS 11 Big Sur through current macOS, Intel and Apple Silicon. Built for DJing with Traktor (timecode vinyl / DVS) and producing (Traktor, Bitwig, Ableton …). Not an official Native Instruments product.
 
-## Install a release
+Fork of [sawada256/Audio8DJ-Mac-Driver](https://github.com/sawada256/Audio8DJ-Mac-Driver) adding:
 
-From this repository's **Releases** section on GitHub, download `Audio8DJ-Mac-Driver-0.1.0-unsigned.pkg` or `Audio8DJ-Mac-Driver-0.1.0.zip`. The publisher attaches these generated files to a release.
+- **MIDI independent of audio:** MIDI in/out works as soon as the device is plugged in, no audio stream required.
+- **Software input selection:** timecode vinyl, timecode CD/line or phono, ground lift per mode, front-panel switch lock. The last known state is restored on the next connection.
+- **Lowest latency by default:** `fast` profile (1 ms × 3 transfers), measured ~6–7 ms round trip at a 32-frame buffer.
+- **Menu bar app** "hn Audio 8 DJ": status and input mode in the menu; a settings window for every individual value (ground lifts, lock, each latency key, diagnostics, loopback measurement).
+- **Universal binaries** (arm64 + x86_64), macOS 11 and later.
 
-1. Save your work and quit your DAW. Installation briefly interrupts all system audio.
-2. Open the `.pkg`, or extract the complete ZIP and run `install.command`.
-3. Connect the interface, wait a few seconds, and select **Audio 8 DJ** in System Settings → Sound → Output or your DAW.
-4. For MIDI, review [background activity and permissions](docs/permissions.md).
+## Install
 
-**Prebuilt releases need no compiler, Xcode, Python, or rebuilding.** GitHub's “Code → Download ZIP” contains source, not the prebuilt installer.
+1. Quit DAWs and Traktor.
+2. Open `hnAudio8DJ-<version>-unsigned.pkg`, or unzip and run `install.command`.
+3. **Other Audio 8 DJ drivers** (sawada256, OpenA8DJ) are backed up and removed, since only one driver can drive the device. `install.command` asks first; the pkg says so on its first page.
+4. Plug in the Audio 8 DJ and select **hn Audio 8 DJ** in your DAW or Traktor.
+5. Re-assign existing Traktor/DAW setups and MIDI mappings to the new device name once.
 
-The installers are not Developer ID signed or Apple notarized. macOS may require confirmation after downloading. Follow [installation instructions](docs/installation.md).
+Ad-hoc signed, not notarized: macOS may ask on first open (right-click → Open).
 
-## Features and requirements
+Uninstall: `sudo bash '/Library/Application Support/hnAudio8DJ/manage.sh' uninstall`
 
-- 8 inputs and 8 outputs at 44.1, 48, 88.2, and 96 kHz.
-- Float32 CoreAudio streams with 24-bit USB audio.
-- Audio device discovery and removal follow USB presence.
-- MIDI input/output through a per-user background agent.
-- Bundled firmware is loaded into device RAM when needed.
+## Use
 
-The build targets macOS 12 or later and produces arm64 / x86_64 Universal binaries. Apple Silicon is the primary target. See [compatibility](docs/compatibility.md) for validation limits; support for every Mac, OS version, and DAW is not claimed.
-
-The menu-bar Sound list may omit the device even when System Settings can select it and play audio. Actual USB MIDI transport requires an active audio stream. Virtual MIDI ports remain visible while the device is disconnected.
+- **Menu bar:** gray = not connected, green = connected, yellow = dropouts/resyncs in the last 10 s. Choose the input mode from the menu.
+- **Settings:** ground lifts, lock, latency. Latency values apply once no app uses the device; sample rate and buffer size are set in the DAW.
+- **Terminal:** `a8dj-ctl status | get | set mode=phono | watch | midiloop`.
+- **Latency profiles:** `bash scripts/set-latency.sh fast|low|mid|safe|show` (`/Users/Shared/audio8dj.conf`).
 
 ## Build from source
 
-On macOS with Xcode Command Line Tools and Python 3:
-
 ```sh
-make build
-make test
-make release
+make build    # build/: driver, tools, app
+make test     # tests without USB hardware
+make release  # dist/: ZIP, pkg, checksums
 ```
 
-Build outputs go to `build/`; verified installers and checksums go to `dist/`. All source dependencies are included; no submodules or Git LFS are needed.
+## Origin and license
 
-## Documentation
-
-The guides include Japanese and English: [installation](docs/installation.md), [permissions](docs/permissions.md), [troubleshooting](docs/troubleshooting.md), [compatibility](docs/compatibility.md), [development](docs/development.md), and [releasing](docs/releasing.md). See [CHANGELOG](CHANGELOG.md) for releases.
-
-## License
-
-Original code and documentation are [MIT licensed](LICENSE). Bundled device firmware is excluded from MIT; rights remain with its respective owners. Read [third-party notices](THIRD_PARTY_NOTICES.md) and [firmware information](firmware/README.md).
+Original code and documentation (sawada256's and this fork's additions) are [MIT](LICENSE). The embedded firmware is not MIT, see [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.md). The control byte layout comes as protocol knowledge from Linux `snd-usb-caiaq` and OpenA8DJ; no code was taken from either.

@@ -39,6 +39,7 @@ test: control_test config_file_test pack_test midi_test lifecycle_test usb_lifec
 	./usb_lifecycle_test
 	./audio_ring_test
 	./midi_transport_test
+	bash conflict_test.sh
 
 clean:
 	rm -f control_test config_file_test pack_test midi_test lifecycle_test usb_lifecycle_test audio_ring_test midi_transport_test
