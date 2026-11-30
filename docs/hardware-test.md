@@ -7,11 +7,20 @@ Dieses Protokoll klärt die offenen Gerätefragen aus dem Design (`PLAN/…-desi
 1. DAWs und Traktor beenden.
 2. Bauen und installieren:
    ```sh
-   make release
-   open dist/hnAudio8DJ-0.2.0-unsigned.pkg
+   make build && make install
    ```
    Ist der sawada- oder OpenA8DJ-Treiber installiert, vorher entfernen. Ab 0.2.0 übernimmt das der Installer selbst (Task 9).
 3. Audio 8 DJ anstecken und 5 s warten.
+
+## Schnelltest
+
+Kabel: MIDI OUT → MIDI IN, Ausgang A 1/2 → Eingang C 5/6, Ausgang B 3/4 → Eingang D 7/8. Audio-Apps beenden, Lautsprecher leise (auf A und B liegt Testsignal), dann:
+
+```sh
+make hwtest
+```
+
+Prüft MIDI ohne Audio, dann je Strecke Latenz, Pegel und Aussetzer, mit MIDI-Loop während des Audiostroms. Am Ende `all checks passed` oder die Zahl der Fehler. Er deckt die Schritte 6, 9 und 11 ab.
 
 ## Schritte
 

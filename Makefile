@@ -1,4 +1,4 @@
-.PHONY: build test release install clean
+.PHONY: build test release install hwtest clean
 PKG = dist/hnAudio8DJ-$(shell cat VERSION)-unsigned.pkg
 # Driver, tools, app, and the installable pkg in dist/.
 build:
@@ -13,6 +13,9 @@ install:
 	@test -f "$(PKG)" || { echo "$(PKG) missing: run make build first"; exit 1; }
 	@echo "installing $(PKG) (built $$(stat -f '%Sm' "$(PKG)"))"
 	sudo installer -pkg "$(PKG)" -target /
+# Self-test on the device: MIDI OUT->IN, out A 1/2->in C 5/6, out B 3/4->in D 7/8.
+hwtest:
+	bash tools/a8dj-selftest.sh
 clean:
 	rm -rf build dist
 	$(MAKE) -C tests clean

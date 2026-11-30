@@ -48,6 +48,7 @@ Xcode Command Line Tools und Python 3:
 | `make install` | Installiert nur das zuletzt gebaute pkg per `sudo installer`, baut nichts |
 | `make test` | Nur die Tests, ohne USB-Hardware |
 | `make release` | Tests, Build und Paketprüfung (ZIP, pkg, Prüfsummen), für verteilbare Pakete |
+| `make hwtest` | Selbsttest am Gerät mit Loopback-Kabeln: MIDI OUT→IN, Ausgang A 1/2→Eingang C 5/6, B 3/4→D 7/8. Prüft MIDI ohne und mit Audio, Latenz, Pegel, Aussetzer |
 
 Üblicher Ablauf:
 
