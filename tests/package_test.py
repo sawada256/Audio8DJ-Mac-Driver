@@ -74,6 +74,7 @@ with tempfile.TemporaryDirectory(prefix='a8dj-package-test-') as tmp:
                    'Applications/hn Audio 8 DJ.app/Contents/MacOS/hnAudio8DJ'):
         run('lipo', payload / binary, '-verify_arch', 'arm64', 'x86_64')
         run('codesign', '--verify', '--strict', payload / binary)
+        assert (payload / binary).stat().st_mode & 0o111, f'{binary} not executable'
     config = plistlib.loads((payload / 'Library/LaunchAgents/de.hn-worx.a8dj.midid.plist').read_bytes())
     assert config['ProgramArguments'] == ['/usr/local/bin/a8dj-midid']
     assert config['LimitLoadToSessionType'] == 'Aqua'

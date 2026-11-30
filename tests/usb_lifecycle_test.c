@@ -868,6 +868,40 @@ static void TestEp1Diagnostics(void)
     LoadConfig();
 }
 
+// Answers GET_DEVICE_INFO once per write; the drain before it sees nothing.
+static int infoPending;
+static IOReturn InfoRead(void *self, UInt8 pipe, void *buf, UInt32 *size, UInt32 a, UInt32 b)
+{
+    (void)self; (void)pipe; (void)a; (void)b;
+    if (!infoPending) return kIOReturnTimeout;
+    infoPending = 0;
+    const uint8_t reply[] = { EP1_CMD_GET_DEVICE_INFO, 24, 0 };
+    memcpy(buf, reply, sizeof(reply));
+    *size = sizeof(reply);
+    return kIOReturnSuccess;
+}
+static IOReturn InfoWrite(void *self, UInt8 pipe, void *buf, UInt32 size, UInt32 a, UInt32 b)
+{
+    if (((uint8_t *)buf)[0] == EP1_CMD_GET_DEVICE_INFO) infoPending = 1;
+    return RecordWrite(self, pipe, buf, size, a, b);
+}
+
+// After device info the device must be told to push messages (AUTO_MSG), or
+// it never answers READ_IO and never forwards MIDI input (OpenA8DJ does this).
+static void TestHandshakeEnablesAutoMessages(void)
+{
+    IOUSBInterfaceInterface182 table = { .ReadPipeTO = InfoRead, .WritePipeTO = InfoWrite };
+    IOUSBInterfaceInterface182 *pointer = &table;
+    g.intf = &pointer;
+    g.pipeBulkIn = 1; g.pipeBulkOut = 2;
+    g.fwVersion = 0;
+    assert(Handshake() == 0);
+    assert(g.fwVersion == 24);
+    const uint8_t want[] = { EP1_CMD_AUTO_MSG, 1, 0, 0 };
+    assert(lastWriteLen == sizeof(want) && memcmp(lastWrite, want, sizeof(want)) == 0);
+    g.intf = NULL;
+}
+
 static void TestDefaultIsFast(void)
 {
     // No config file: the engine must come up on the measured fast profile.
@@ -931,5 +965,6 @@ int main(int argc, char **argv)
     TestConfigComments();
     TestPipesPerAltSetting();
     TestEp1Diagnostics();
+    TestHandshakeEnablesAutoMessages();
     puts("PASS: startup cancellation, stale/quarantined buffers, MIDI ownership, audio bounds, coherent clock, IN loss/gaps, graded resync and recovery, clock filter, capture past end, conversion, diagnostics, signed margins, idle output, default fast profile, MIDI and control without streaming, link handover");
 }

@@ -80,7 +80,7 @@ def main():
     for path in PAYLOAD.rglob('*'):
         if path.is_dir():
             path.chmod(0o755)
-        elif path.name in ('Audio8DJ', 'a8dj-midid', 'manage.sh'):
+        elif path.stat().st_mode & 0o111:   # keep whatever the build made executable
             path.chmod(0o755)
         else:
             path.chmod(0o644)

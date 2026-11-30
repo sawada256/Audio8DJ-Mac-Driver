@@ -57,6 +57,7 @@
 #define EP1_CMD_MIDI_READ        6
 #define EP1_CMD_MIDI_WRITE       7
 #define EP1_CMD_AUDIO_PARAMS     9
+#define EP1_CMD_AUTO_MSG        11   // {1,0,0}: device pushes READ_IO replies and MIDI input
 #define DEPTH_24                 2
 
 #define WIRE_FRAME_BYTES  32
@@ -1458,6 +1459,24 @@ static int PipesReady(int alt)
 // and reads the device info. Alt 1 (isochronous endpoints) streams; alt 0 has
 // only EP1, which is all the idle link needs, without reserving bus bandwidth.
 // Returns 0, -1 on failure, -2 if the device did not answer GET_DEVICE_INFO.
+/**
+ * Reads the device info, then enables the messages the device sends on its
+ * own. Without AUTO_MSG the firmware ACKs writes but never answers READ_IO or
+ * forwards MIDI input (sequence taken from OpenA8DJ).
+ *
+ * @return 0 on success, -2 if GET_DEVICE_INFO got no answer
+ */
+static int Handshake(void)
+{
+    uint8_t reply[512];
+    UInt32  got = 0;
+    if (Ep1Cmd(EP1_CMD_GET_DEVICE_INFO, NULL, 0, reply, sizeof(reply), &got) != 0) return -2;
+    if (got >= 3) g.fwVersion = (uint16_t)(reply[1] | reply[2] << 8);
+    static const uint8_t autoMsg[3] = { 1, 0, 0 };
+    Ep1Send(EP1_CMD_AUTO_MSG, autoMsg, sizeof(autoMsg));
+    return 0;
+}
+
 static int OpenInterface(int alt)
 {
     uint16_t pid = 0, rel = 0;
@@ -1538,11 +1557,7 @@ static int OpenInterface(int alt)
         return -1;
     }
 
-    uint8_t reply[512];
-    UInt32  got = 0;
-    if (Ep1Cmd(EP1_CMD_GET_DEVICE_INFO, NULL, 0, reply, sizeof(reply), &got) != 0) return -2;
-    if (got >= 3) g.fwVersion = (uint16_t)(reply[1] | reply[2] << 8);
-    return 0;
+    return Handshake();
 }
 
 static int OpenAndConfigure(void)
