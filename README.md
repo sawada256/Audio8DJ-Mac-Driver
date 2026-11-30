@@ -43,10 +43,10 @@ Deinstallation: `sudo bash '/Library/Application Support/hnAudio8DJ/manage.sh' u
 Xcode Command Line Tools und Python 3:
 
 ```sh
-make build    # build/: Treiber, Tools, App
+make build    # build/: Treiber, Tools, App; dist/: pkg
 make test     # Tests ohne USB-Hardware
 make release  # dist/: ZIP, pkg, Prüfsummen
-make install  # wie release, dann pkg auf diesem Mac installieren (sudo)
+make install  # zuletzt gebautes pkg auf diesem Mac installieren (sudo), baut nichts
 ```
 
 ## Herkunft und Lizenz

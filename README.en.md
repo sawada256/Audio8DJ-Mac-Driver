@@ -34,10 +34,10 @@ Uninstall: `sudo bash '/Library/Application Support/hnAudio8DJ/manage.sh' uninst
 ## Build from source
 
 ```sh
-make build    # build/: driver, tools, app
+make build    # build/: driver, tools, app; dist/: pkg
 make test     # tests without USB hardware
 make release  # dist/: ZIP, pkg, checksums
-make install  # release, then install the pkg on this Mac (sudo)
+make install  # install the last built pkg on this Mac (sudo); builds nothing
 ```
 
 ## Origin and license

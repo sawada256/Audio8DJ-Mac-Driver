@@ -15,7 +15,7 @@
 
 ## Build
 
-On macOS install Xcode Command Line Tools (`xcode-select --install`) and Python 3. Run `make release` at the repository root for tests, Universal builds, ad-hoc signing, installers and package verification. `make build` and `make test` run separately. `make install` runs `make release` and then installs the pkg on this Mac with `sudo installer`.
+On macOS install Xcode Command Line Tools (`xcode-select --install`) and Python 3. Run `make release` at the repository root for tests, Universal builds, ad-hoc signing, installers and package verification. `make build` and `make test` run separately. `make build` also writes the pkg to `dist/`; `make install` installs that pkg on this Mac with `sudo installer` and builds nothing, so the usual cycle is `make build && make install`.
 
 ```sh
 sh tests/sanitize.sh address
