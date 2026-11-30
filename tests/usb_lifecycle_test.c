@@ -855,7 +855,6 @@ static void TestPipesPerAltSetting(void)
 static void TestEp1Diagnostics(void)
 {
     FakeLinkUp();
-    g.ctlKnown = 0;                                  // fresh connection: no key held
     unsigned pkts = g.midiPkts;
     const uint8_t reply[] = { EP1_CMD_READ_IO, 0, 2, 3, 1, 2, 0 };
     memcpy(g.midiRx, reply, sizeof(reply));
@@ -936,7 +935,6 @@ static void TestSwitchDebounce(void)
 {
     switchBase = freeClock + MsToTicks(60000);
     FakeLinkUp();
-    g.ctlKnown = 0;                                  // fresh connection
     SwitchReport(0, 10000);
     int before = linkWrites;
     SwitchReport(1, 11000);                          // a real press
@@ -945,24 +943,15 @@ static void TestSwitchDebounce(void)
     assert(linkWrites == before + 1 && lastWrite[0] == EP1_CMD_WRITE_IO && lastWrite[1] == 1);
     A8DJ_Control c;
     assert(A8DJ_UsbControlGet(&c) == 0 && c.mode == 1);
-    SwitchReport(2, 11260);                          // quick release: undone
+    SwitchReport(2, 11260);                          // repeat: still inside the extended window
     assert(linkWrites == before + 2 && lastWrite[1] == 1);
-    SwitchReport(0, 11600);                          // release bounce inside the window
+    SwitchReport(0, 11600);                          // 340 ms after the last change: still bounce
     assert(linkWrites == before + 3 && lastWrite[1] == 1);
     SwitchReport(1, 11601);                          // bounce returns to the accepted mode itself
     assert(linkWrites == before + 3);
-    SwitchReport(2, 12100);                          // 499 ms of quiet: the next press
+    SwitchReport(2, 12100);                          // 499 ms of quiet: the next real press
     assert(linkWrites == before + 3);
     assert(A8DJ_UsbControlGet(&c) == 0 && c.mode == 2);
-    // Key down switches, key up is ignored, however long the switch was held.
-    SwitchReport(0, 12103);                          // press bounce
-    assert(linkWrites == before + 4 && lastWrite[1] == 2);
-    SwitchReport(0, 14500);                          // release after a 2.4 s hold: undone
-    assert(linkWrites == before + 5 && lastWrite[1] == 2);
-    assert(A8DJ_UsbControlGet(&c) == 0 && c.mode == 2);
-    SwitchReport(0, 15500);                          // the next press
-    assert(linkWrites == before + 5);
-    assert(A8DJ_UsbControlGet(&c) == 0 && c.mode == 0);
     testNow = 0;
 }
 

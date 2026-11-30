@@ -44,20 +44,14 @@ static uint64_t MsToTicks(uint64_t ms)
     return ms * 1000000ull * tb.denom / tb.numer;
 }
 
-// Front-panel switch debounce. The firmware steps the mode on key down and on
-// key up, and counts contact bounce (1-13 ms) as more steps. Only key down
-// should switch: the first change after DEBOUNCE_MS of quiet is the press, the
-// next change at least BOUNCE_MS after its predecessor is the release (however
-// long the key was held), everything else is bounce. Release and bounce are
-// undone with WRITE_IO.
-// ponytail: a missed release makes the next press count as one; self-heals.
+// Front-panel switch debounce. The firmware counts contact bounce (1-5 ms) and
+// a repeat ~260 ms later as extra presses, so one press can cycle the mode
+// several times. The first mode change after DEBOUNCE_MS of quiet is the press;
+// every change inside the window extends it and is undone with WRITE_IO.
 #define DEBOUNCE_MS 400
-#define BOUNCE_MS   30
-static _Atomic int      gDebMode;          // mode accepted for the current press
-static _Atomic uint64_t gDebUntil;         // end of the bounce window, in mach ticks
-static _Atomic uint64_t gDebLast;          // time of the previous mode change
-static _Atomic int      gDebReleased = 1;  // the current press has seen its key up
-static _Atomic int      gDebFix;           // device is off gDebMode; write it back
+static _Atomic int      gDebMode;     // mode accepted for the current press
+static _Atomic uint64_t gDebUntil;    // end of the window, in mach ticks
+static _Atomic int      gDebFix;      // device is off gDebMode; write it back
 
 /** Stores a control state and records it if it changed. No IO. */
 static void StoreControl(const uint8_t raw[A8DJ_CONTROL_BYTES])
@@ -82,22 +76,10 @@ static void LinkOnReadIo(const uint8_t *payload, size_t len)
     int wasKnown = g.ctlKnown;
     uint8_t oldMode = (uint8_t)g.ctlPacked;
     StoreControl(payload);
-    if (!wasKnown) {                                       // new connection: no key held
-        gDebReleased = 1;
-        gDebUntil = 0;
-        return;
-    }
-    if (payload[0] == oldMode) return;
+    if (!wasKnown || payload[0] == oldMode) return;
     uint64_t now = A8DJ_NOW();
-    uint8_t mode = payload[0];
-    if (now >= gDebUntil && gDebReleased) {                // key down
-        gDebMode = mode;
-        gDebReleased = 0;
-    } else if (mode != gDebMode && !gDebReleased && now - gDebLast >= MsToTicks(BOUNCE_MS)) {
-        gDebReleased = 1;                                  // key up
-    }
-    gDebFix = mode != gDebMode;
-    gDebLast = now;
+    if (now >= gDebUntil) gDebMode = payload[0];          // a new press
+    gDebFix = payload[0] != gDebMode;
     gDebUntil = now + MsToTicks(DEBOUNCE_MS);
 }
 
