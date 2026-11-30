@@ -83,6 +83,7 @@ typedef struct {
     int      linkAlt;           // alt setting of the idle link, -1 if none
     unsigned ep1Packets, midiIn, midiOut;   // EP1 IN completions, MIDI bytes each way
     int      ep1LastCmd, ep1LastResult;     // last EP1 IN command byte and IOReturn
+    unsigned ctlChanges;                    // control state changes seen (switch bounce shows as >1)
     unsigned resyncsIn, resyncsOut, inStarve, outStarve, midiSendFails, midiLost;
     long     clockErrMaxUs;
     int      uframes, nbuf, inNbuf, inMarginUs, outMarginUs, hwLatencyInUs, hwLatencyOutUs;

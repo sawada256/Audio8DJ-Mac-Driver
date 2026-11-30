@@ -321,7 +321,7 @@ void A8DJ_UsbGetStats(A8DJ_Stats *out)
         .streaming = g.running, .midi = g.running || g.linkUp,
         .linkAlt = g.linkUp ? g.linkAlt : -1,
         .ep1Packets = g.midiPkts, .ep1LastCmd = g.ep1LastCmd, .ep1LastResult = g.ep1LastResult,
-        .midiIn = g.midiIn, .midiOut = g.midiOut,
+        .midiIn = g.midiIn, .midiOut = g.midiOut, .ctlChanges = g.ctlGen,
         .resyncsIn = g.resyncsIn, .resyncsOut = g.resyncsOut,
         .inStarve = g.inStarve, .outStarve = g.outStarve,
         .midiSendFails = g.midiSendFails, .midiLost = g.midiLost,

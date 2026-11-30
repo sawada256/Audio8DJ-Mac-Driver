@@ -859,6 +859,14 @@ static void TestEp1Diagnostics(void)
     A8DJ_UsbGetStats(&st);
     assert(st.ep1Packets == pkts + 1 && st.ep1LastCmd == EP1_CMD_READ_IO);
     assert(st.ep1LastResult == (int)kIOReturnNotResponding);
+    // Every reported state change counts, so a bouncing switch shows up as >1.
+    unsigned changes = st.ctlChanges;
+    const uint8_t next[] = { EP1_CMD_READ_IO, 1, 2, 3, 2, 2, 0 };
+    memcpy(g.midiRx, next, sizeof(next));
+    MidiRxComplete(NULL, kIOReturnSuccess, (void *)(uintptr_t)sizeof(next));
+    MidiRxComplete(NULL, kIOReturnSuccess, (void *)(uintptr_t)sizeof(next));   // unchanged
+    A8DJ_UsbGetStats(&st);
+    assert(st.ctlChanges == changes + 1);
     LoadConfig();
     assert(gLinkAltKey == -1);
     ApplyKey("link_alt=1\n");
