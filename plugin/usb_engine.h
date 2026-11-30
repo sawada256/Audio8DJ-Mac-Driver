@@ -89,6 +89,8 @@ typedef struct {
     int      uframes, nbuf, inNbuf, inMarginUs, outMarginUs, hwLatencyInUs, hwLatencyOutUs;
 } A8DJ_Stats;
 void A8DJ_UsbGetStats(A8DJ_Stats *out);
+// Recent control state changes as text, oldest first (diagnostics).
+void A8DJ_UsbControlHistory(char *buf, size_t cap);
 
 // Short human-readable state, surfaced through the device name while bringing
 // the driver up.

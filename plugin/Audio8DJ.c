@@ -684,6 +684,10 @@ static CFDictionaryRef CopyStatusDict(void)
     PutNumber(d, CFSTR("midiIn"), st.midiIn);
     PutNumber(d, CFSTR("midiOut"), st.midiOut);
     PutNumber(d, CFSTR("ctlChanges"), st.ctlChanges);
+    char history[1024];
+    A8DJ_UsbControlHistory(history, sizeof(history));
+    CFStringRef h = CFStringCreateWithCString(NULL, history, kCFStringEncodingUTF8);
+    if (h) { CFDictionarySetValue(d, CFSTR("ctlHistory"), h); CFRelease(h); }
     PutNumber(d, CFSTR("inMarginUs"), st.inMarginUs);
     PutNumber(d, CFSTR("outMarginUs"), st.outMarginUs);
     PutNumber(d, CFSTR("hwLatencyInUs"), st.hwLatencyInUs);

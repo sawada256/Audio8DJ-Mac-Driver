@@ -26,13 +26,56 @@ static void UnpackControl(uint64_t v, uint8_t raw[A8DJ_CONTROL_BYTES])
     for (int i = 0; i < A8DJ_CONTROL_BYTES; i++) raw[i] = (uint8_t)(v >> (8 * i));
 }
 
+// Recent control state changes, for diagnosing the front-panel switch.
+// ponytail: unsynchronised ring, a reader can see a torn entry; diagnostics only.
+#define CTL_HISTORY 16u
+static struct { uint64_t at, packed, sincePoll; } gCtlHistory[CTL_HISTORY];
+static _Atomic unsigned gCtlHistoryHead;
+static _Atomic uint64_t gLastPollSent;
+
 // EP1 completion context (time-constraint thread while streaming): no IO.
 static void LinkOnReadIo(const uint8_t *payload, size_t len)
 {
     if (len < A8DJ_CONTROL_BYTES) return;
     uint64_t v = PackControl(payload);
     uint64_t old = atomic_exchange(&g.ctlPacked, v);
-    if (atomic_exchange(&g.ctlKnown, 1) == 0 || old != v) g.ctlGen++;
+    if (atomic_exchange(&g.ctlKnown, 1) == 0 || old != v) {
+        g.ctlGen++;
+        uint64_t now = mach_absolute_time();
+        unsigned i = gCtlHistoryHead % CTL_HISTORY;
+        gCtlHistory[i].at = now;
+        gCtlHistory[i].packed = v;
+        gCtlHistory[i].sincePoll = now - gLastPollSent;
+        gCtlHistoryHead++;
+    }
+}
+
+/**
+ * Formats the recent state changes, oldest first, one per line:
+ * age in ms, ms since the last READ_IO poll, raw control bytes.
+ */
+void A8DJ_UsbControlHistory(char *buf, size_t cap)
+{
+    if (!buf || !cap) return;
+    buf[0] = 0;
+    mach_timebase_info_data_t tb;
+    mach_timebase_info(&tb);
+    uint64_t now = mach_absolute_time();
+    unsigned head = gCtlHistoryHead;
+    unsigned first = head > CTL_HISTORY ? head - CTL_HISTORY : 0;
+    size_t used = 0;
+    for (unsigned n = first; n < head && used < cap; n++) {
+        unsigned i = n % CTL_HISTORY;
+        uint8_t r[A8DJ_CONTROL_BYTES];
+        UnpackControl(gCtlHistory[i].packed, r);
+        double age = (double)(now - gCtlHistory[i].at) * tb.numer / tb.denom / 1e6;
+        double poll = (double)gCtlHistory[i].sincePoll * tb.numer / tb.denom / 1e6;
+        int w = snprintf(buf + used, cap - used,
+                         "-%.0fms poll+%.0fms %02x %02x %02x %02x %02x %02x\n",
+                         age, poll, r[0], r[1], r[2], r[3], r[4], r[5]);
+        if (w < 0) break;
+        used += (size_t)w;
+    }
 }
 
 // One EP1 command without waiting for a reply; replies arrive through
@@ -301,7 +344,7 @@ void A8DJ_UsbControlPoll(void)
     }
     // ponytail: polled every presence tick (250 ms); drop if the device turns
     // out to report switch changes on its own.
-    LinkSend(EP1_CMD_READ_IO, NULL, 0);
+    if (LinkSend(EP1_CMD_READ_IO, NULL, 0) == 0) gLastPollSent = mach_absolute_time();
 }
 
 unsigned A8DJ_UsbControlGeneration(void)

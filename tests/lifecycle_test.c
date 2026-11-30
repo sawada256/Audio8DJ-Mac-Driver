@@ -93,6 +93,7 @@ int A8DJ_UsbControlGetRaw(uint8_t raw[A8DJ_CONTROL_BYTES])
 { const uint8_t r[A8DJ_CONTROL_BYTES] = { 2, 2, 3, 0x81, 2, 0 }; memcpy(raw, r, sizeof(r)); return 0; }
 uint16_t A8DJ_UsbFirmwareVersion(void) { return 0x0018; }
 void A8DJ_UsbGetStats(A8DJ_Stats *out) { *out = (A8DJ_Stats){ .streaming = 1, .midi = 1, .resyncsIn = 3, .uframes = 8 }; }
+void A8DJ_UsbControlHistory(char *buf, size_t cap) { snprintf(buf, cap, "-5ms poll+1ms 00 02 03 01 02 00\n"); }
 
 static AudioObjectPropertyAddress Custom(AudioObjectPropertySelector selector)
 {

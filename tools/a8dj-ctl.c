@@ -64,6 +64,10 @@ static void PrintEntry(const void *key, const void *value, void *context)
         printf("%-15s", k);
         for (CFIndex i = 0; i < CFDataGetLength(value); i++) printf(" %02x", CFDataGetBytePtr(value)[i]);
         printf("\n");
+    } else if (CFGetTypeID(value) == CFStringGetTypeID()) {
+        char s[1024] = "";
+        CFStringGetCString(value, s, sizeof(s), kCFStringEncodingUTF8);
+        printf("%-15s\n%s", k, s);
     }
 }
 

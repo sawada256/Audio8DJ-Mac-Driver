@@ -867,6 +867,10 @@ static void TestEp1Diagnostics(void)
     MidiRxComplete(NULL, kIOReturnSuccess, (void *)(uintptr_t)sizeof(next));   // unchanged
     A8DJ_UsbGetStats(&st);
     assert(st.ctlChanges == changes + 1);
+    // The history keeps each device report with its age and raw bytes.
+    char history[1024];
+    A8DJ_UsbControlHistory(history, sizeof(history));
+    assert(strstr(history, "01 02 03 02 02 00") && strstr(history, "00 02 03 01 02 00"));
     LoadConfig();
     assert(gLinkAltKey == -1);
     ApplyKey("link_alt=1\n");
