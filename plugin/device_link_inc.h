@@ -10,6 +10,10 @@
 // ponytail: link re-established on next presence tick (<=250 ms MIDI gap after
 // StopIO); bring it up inline in StopIO if that gap matters.
 
+#ifndef A8DJ_NOW
+#define A8DJ_NOW() mach_absolute_time()
+#endif
+
 #ifndef A8DJ_STATE_PATH
 #define A8DJ_STATE_PATH "/Users/Shared/hn-audio8dj.state"
 #endif
@@ -33,21 +37,64 @@ static struct { uint64_t at, packed, sincePoll; } gCtlHistory[CTL_HISTORY];
 static _Atomic unsigned gCtlHistoryHead;
 static _Atomic uint64_t gLastPollSent;
 
-// EP1 completion context (time-constraint thread while streaming): no IO.
-static void LinkOnReadIo(const uint8_t *payload, size_t len)
+static uint64_t MsToTicks(uint64_t ms)
 {
-    if (len < A8DJ_CONTROL_BYTES) return;
-    uint64_t v = PackControl(payload);
+    static mach_timebase_info_data_t tb;
+    if (!tb.denom) mach_timebase_info(&tb);
+    return ms * 1000000ull * tb.denom / tb.numer;
+}
+
+// Front-panel switch debounce. The firmware counts contact bounce (1-5 ms) and
+// a repeat ~260 ms later as extra presses, so one press can cycle the mode
+// several times. The first mode change after DEBOUNCE_MS of quiet is the press;
+// every change inside the window extends it and is undone with WRITE_IO.
+#define DEBOUNCE_MS 400
+static _Atomic int      gDebMode;     // mode accepted for the current press
+static _Atomic uint64_t gDebUntil;    // end of the window, in mach ticks
+static _Atomic int      gDebFix;      // device is off gDebMode; write it back
+
+/** Stores a control state and records it if it changed. No IO. */
+static void StoreControl(const uint8_t raw[A8DJ_CONTROL_BYTES])
+{
+    uint64_t v = PackControl(raw);
     uint64_t old = atomic_exchange(&g.ctlPacked, v);
     if (atomic_exchange(&g.ctlKnown, 1) == 0 || old != v) {
         g.ctlGen++;
-        uint64_t now = mach_absolute_time();
+        uint64_t now = A8DJ_NOW();
         unsigned i = gCtlHistoryHead % CTL_HISTORY;
         gCtlHistory[i].at = now;
         gCtlHistory[i].packed = v;
         gCtlHistory[i].sincePoll = now - gLastPollSent;
         gCtlHistoryHead++;
     }
+}
+
+// EP1 completion context (time-constraint thread while streaming): no IO.
+static void LinkOnReadIo(const uint8_t *payload, size_t len)
+{
+    if (len < A8DJ_CONTROL_BYTES) return;
+    int wasKnown = g.ctlKnown;
+    uint8_t oldMode = (uint8_t)g.ctlPacked;
+    StoreControl(payload);
+    if (!wasKnown || payload[0] == oldMode) return;
+    uint64_t now = A8DJ_NOW();
+    if (now >= gDebUntil) gDebMode = payload[0];          // a new press
+    gDebFix = payload[0] != gDebMode;
+    gDebUntil = now + MsToTicks(DEBOUNCE_MS);
+}
+
+static int LinkSend(uint8_t cmd, const uint8_t *payload, int len);
+
+/** Writes the accepted mode back if the switch bounced past it. Not on the RT thread. */
+static void DebounceFix(void)
+{
+    if (!gDebFix || !g.ctlKnown) return;
+    uint8_t raw[A8DJ_CONTROL_BYTES];
+    UnpackControl(g.ctlPacked, raw);
+    raw[0] = (uint8_t)gDebMode;
+    if (LinkSend(EP1_CMD_WRITE_IO, raw, A8DJ_CONTROL_BYTES) != 0) return;   // retried next tick
+    gDebFix = 0;
+    StoreControl(raw);
 }
 
 /**
@@ -60,7 +107,7 @@ void A8DJ_UsbControlHistory(char *buf, size_t cap)
     buf[0] = 0;
     mach_timebase_info_data_t tb;
     mach_timebase_info(&tb);
-    uint64_t now = mach_absolute_time();
+    uint64_t now = A8DJ_NOW();
     unsigned head = gCtlHistoryHead;
     unsigned first = head > CTL_HISTORY ? head - CTL_HISTORY : 0;
     size_t used = 0;
@@ -299,7 +346,7 @@ int A8DJ_UsbControlSet(A8DJ_Control c)
     A8DJ_ControlEncode(c, base, raw);
     if (LinkSendRetry(EP1_CMD_WRITE_IO, raw, A8DJ_CONTROL_BYTES) != 0) return -1;
     // The device does not echo WRITE_IO; the next READ_IO poll confirms it.
-    LinkOnReadIo(raw, A8DJ_CONTROL_BYTES);
+    StoreControl(raw);
     g.ctlSeenGen = g.ctlGen;
     SaveControl(c);
     return 0;
@@ -344,7 +391,8 @@ void A8DJ_UsbControlPoll(void)
     }
     // ponytail: polled every presence tick (250 ms); drop if the device turns
     // out to report switch changes on its own.
-    if (LinkSend(EP1_CMD_READ_IO, NULL, 0) == 0) gLastPollSent = mach_absolute_time();
+    DebounceFix();   // while streaming the completion runs on the RT thread and leaves it to us
+    if (LinkSend(EP1_CMD_READ_IO, NULL, 0) == 0) gLastPollSent = A8DJ_NOW();
 }
 
 unsigned A8DJ_UsbControlGeneration(void)

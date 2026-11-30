@@ -11,6 +11,11 @@ static FILE *TestLogOpen(const char *path, off_t max) { (void)path; (void)max; r
 #define fopen TestOpen
 #define A8DJ_STATE_PATH "/nonexistent/a8dj-test.state"
 #define A8DJ_CONFIG_PATHS { "/nonexistent/a8dj-test.conf" }
+#include <stdint.h>
+// Tests that set testNow drive the clock; all others see 1 s pass per reading,
+// so no state change of theirs looks like switch bounce.
+static uint64_t testNow, freeClock;
+#define A8DJ_NOW() (testNow ? testNow : (freeClock += MsToTicks(1000)))
 #include "../plugin/usb_engine.c"
 #undef fopen
 
@@ -914,6 +919,42 @@ static void TestHandshakeEnablesAutoMessages(void)
     g.intf = NULL;
 }
 
+// The device reports the switch's mode at time ms (link idle, so fixes go out at once).
+static uint64_t switchBase;   // test times count from here, past the free clock
+static void SwitchReport(uint8_t mode, uint64_t ms)
+{
+    testNow = switchBase + MsToTicks(ms);
+    const uint8_t reply[] = { EP1_CMD_READ_IO, mode, 2, 3, 3, 2, 0 };
+    memcpy(g.midiRx, reply, sizeof(reply));
+    MidiRxComplete(NULL, kIOReturnSuccess, (void *)(uintptr_t)sizeof(reply));
+}
+
+// The firmware counts contact bounce and a ~260 ms repeat as extra presses.
+// The first step after 400 ms of quiet wins; anything inside the window is undone.
+static void TestSwitchDebounce(void)
+{
+    switchBase = freeClock + MsToTicks(60000);
+    FakeLinkUp();
+    SwitchReport(0, 10000);
+    int before = linkWrites;
+    SwitchReport(1, 11000);                          // a real press
+    assert(linkWrites == before);
+    SwitchReport(2, 11002);                          // bounce 2 ms later
+    assert(linkWrites == before + 1 && lastWrite[0] == EP1_CMD_WRITE_IO && lastWrite[1] == 1);
+    A8DJ_Control c;
+    assert(A8DJ_UsbControlGet(&c) == 0 && c.mode == 1);
+    SwitchReport(2, 11260);                          // repeat: still inside the extended window
+    assert(linkWrites == before + 2 && lastWrite[1] == 1);
+    SwitchReport(0, 11600);                          // 340 ms after the last change: still bounce
+    assert(linkWrites == before + 3 && lastWrite[1] == 1);
+    SwitchReport(1, 11601);                          // bounce returns to the accepted mode itself
+    assert(linkWrites == before + 3);
+    SwitchReport(2, 12100);                          // 499 ms of quiet: the next real press
+    assert(linkWrites == before + 3);
+    assert(A8DJ_UsbControlGet(&c) == 0 && c.mode == 2);
+    testNow = 0;
+}
+
 static void TestDefaultIsFast(void)
 {
     // No config file: the engine must come up on the measured fast profile.
@@ -978,5 +1019,6 @@ int main(int argc, char **argv)
     TestPipesPerAltSetting();
     TestEp1Diagnostics();
     TestHandshakeEnablesAutoMessages();
+    TestSwitchDebounce();
     puts("PASS: startup cancellation, stale/quarantined buffers, MIDI ownership, audio bounds, coherent clock, IN loss/gaps, graded resync and recovery, clock filter, capture past end, conversion, diagnostics, signed margins, idle output, default fast profile, MIDI and control without streaming, link handover");
 }

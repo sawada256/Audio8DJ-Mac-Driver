@@ -783,6 +783,7 @@ static int SamplesInUframe(uint64_t n)
 // an error.
 static void MidiRxComplete(void *refcon, IOReturn result, void *arg0);
 static void LinkOnReadIo(const uint8_t *payload, size_t len);
+static void DebounceFix(void);
 
 // Called from the EP1 completion, i.e. the time-constraint streaming thread.
 // Nothing here may block or touch the filesystem.
@@ -853,6 +854,7 @@ static void MidiRxComplete(void *refcon, IOReturn result, void *arg0)
     }
     // A failing read on the link would spin; the presence poll reposts it.
     if (g.running || result == kIOReturnSuccess) MidiRxPost();
+    if (!g.running && g.linkUp) DebounceFix();   // idle link thread: fix the switch at once
     if (!g.running && !g.linkUp && g.inflight == 0 && !g.midiPosted)
         CFRunLoopStop(CFRunLoopGetCurrent());
 }
