@@ -46,6 +46,7 @@ Xcode Command Line Tools und Python 3:
 make build    # build/: Treiber, Tools, App
 make test     # Tests ohne USB-Hardware
 make release  # dist/: ZIP, pkg, Prüfsummen
+make install  # wie release, dann pkg auf diesem Mac installieren (sudo)
 ```
 
 ## Herkunft und Lizenz

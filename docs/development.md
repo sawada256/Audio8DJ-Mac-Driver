@@ -15,7 +15,7 @@
 
 ## Build
 
-On macOS install Xcode Command Line Tools (`xcode-select --install`) and Python 3. Run `make release` at the repository root for tests, Universal builds, ad-hoc signing, installers and package verification. `make build` and `make test` run separately. These commands do not install the driver.
+On macOS install Xcode Command Line Tools (`xcode-select --install`) and Python 3. Run `make release` at the repository root for tests, Universal builds, ad-hoc signing, installers and package verification. `make build` and `make test` run separately. `make install` runs `make release` and then installs the pkg on this Mac with `sudo installer`.
 
 ```sh
 sh tests/sanitize.sh address
