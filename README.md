@@ -42,12 +42,20 @@ Deinstallation: `sudo bash '/Library/Application Support/hnAudio8DJ/manage.sh' u
 
 Xcode Command Line Tools und Python 3:
 
+| Befehl | Was er macht |
+|---|---|
+| `make build` | Baut Treiber, Tools und App nach `build/` und legt das pkg in `dist/` |
+| `make install` | Installiert nur das zuletzt gebaute pkg per `sudo installer`, baut nichts |
+| `make test` | Nur die Tests, ohne USB-Hardware |
+| `make release` | Tests, Build und Paketprüfung (ZIP, pkg, Prüfsummen), für verteilbare Pakete |
+
+Üblicher Ablauf:
+
 ```sh
-make build    # build/: Treiber, Tools, App; dist/: pkg
-make test     # Tests ohne USB-Hardware
-make release  # dist/: ZIP, pkg, Prüfsummen
-make install  # zuletzt gebautes pkg auf diesem Mac installieren (sudo), baut nichts
+make build && make install
 ```
+
+`make install` zeigt vorher das Build-Datum des pkg an, damit ein vergessenes `make build` auffällt. Fehlt das pkg, bricht es mit „run make build first“ ab. Danach das Gerät neu anstecken.
 
 ## Herkunft und Lizenz
 

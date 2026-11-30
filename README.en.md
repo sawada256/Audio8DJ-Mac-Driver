@@ -33,12 +33,22 @@ Uninstall: `sudo bash '/Library/Application Support/hnAudio8DJ/manage.sh' uninst
 
 ## Build from source
 
+Xcode Command Line Tools and Python 3:
+
+| Command | What it does |
+|---|---|
+| `make build` | Builds driver, tools and app into `build/` and writes the pkg to `dist/` |
+| `make install` | Installs the last built pkg with `sudo installer`; builds nothing |
+| `make test` | Tests only, no USB hardware needed |
+| `make release` | Tests, build and package checks (ZIP, pkg, checksums), for distributable packages |
+
+Usual cycle:
+
 ```sh
-make build    # build/: driver, tools, app; dist/: pkg
-make test     # tests without USB hardware
-make release  # dist/: ZIP, pkg, checksums
-make install  # install the last built pkg on this Mac (sudo); builds nothing
+make build && make install
 ```
+
+`make install` first prints the pkg's build time so a forgotten `make build` stands out; without a pkg it stops with "run make build first". Replug the device afterwards.
 
 ## Origin and license
 
