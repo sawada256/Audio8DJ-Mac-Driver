@@ -557,6 +557,17 @@ static uint64_t ReadyDeviceID(int *needsFirmware)
 
 // Called by the HAL presence worker, serialized with Start/Stop. Firmware
 // preparation stays on its own thread and is retried after every cold replug.
+/**
+ * Records which device connection is present (0 = none). A new connection
+ * forgets the old control state here, before the link sends its first READ_IO:
+ * the device answers only that one, so its reply must never be discarded.
+ */
+static void SetPresent(uint64_t identity)
+{
+    if (identity != g.presentID) g.ctlKnown = 0;
+    g.presentID = identity;
+}
+
 uint64_t A8DJ_UsbPollDevice(void)
 {
     if (g.buffersQuarantined || !g.buffersReady ||
@@ -564,7 +575,7 @@ uint64_t A8DJ_UsbPollDevice(void)
     int needsFirmware = 0;
     uint64_t identity = ReadyDeviceID(&needsFirmware);
     if (g.prepBusy) return 0;
-    g.presentID = identity;
+    SetPresent(identity);
     static CFAbsoluteTime nextPrepare = 0;
     CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
     if (!identity && needsFirmware && !g.threadValid && now >= nextPrepare) {

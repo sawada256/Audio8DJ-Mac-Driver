@@ -367,7 +367,6 @@ void A8DJ_UsbControlPoll(void)
     if (g.presentID && g.presentID != g.ctlRestoredFor) {
         g.ctlRestoredFor = g.presentID;
         g.ctlRestorePending = 1;
-        g.ctlKnown = 0;
         LoadSavedControl();
     }
 

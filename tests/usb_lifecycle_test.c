@@ -753,7 +753,7 @@ static void TestRestoreOnlyOnArrival(void)
     assert(g.ctlSaved.mode == A8DJ_MODE_PHONO);                          // press remembered
     // A new connection arms the restore; the first reply counts even if unchanged.
     g.ctlSaved = (A8DJ_Control){ .mode = 0, .liftVinyl = true };
-    g.presentID = 8;
+    SetPresent(8);
     A8DJ_UsbControlPoll();
     assert(g.ctlRestorePending && !g.ctlKnown);
     memcpy(g.midiRx, pressed, sizeof(pressed));
@@ -771,7 +771,7 @@ static void TestArrivalWritesDefaults(void)
 {
     FakeLinkUp();
     g.ctlHaveSaved = 0;
-    g.presentID = 9;
+    SetPresent(9);
     A8DJ_UsbControlPoll();
     const uint8_t reply[] = { EP1_CMD_READ_IO, 1, 0, 0, 2, 0, 0 };
     memcpy(g.midiRx, reply, sizeof(reply));
@@ -782,6 +782,23 @@ static void TestArrivalWritesDefaults(void)
     // Last write is the poll's READ_IO; check the stored state instead.
     uint8_t raw[A8DJ_CONTROL_BYTES];
     assert(A8DJ_UsbControlGetRaw(raw) == 0 && raw[0] == 1 && raw[1] == 2 && raw[2] == 3 && raw[4] == 2);
+}
+
+// The device answers only the first READ_IO of a connection. If that answer
+// lands before the presence tick arms the restore, it must not be thrown away.
+static void TestFirstReplyBeforeRestoreArms(void)
+{
+    FakeLinkUp();
+    g.ctlHaveSaved = 0;
+    SetPresent(10);                                   // replug detected, link not polled yet
+    assert(!g.ctlKnown);
+    const uint8_t reply[] = { EP1_CMD_READ_IO, 2, 2, 3, 4, 2, 0 };
+    memcpy(g.midiRx, reply, sizeof(reply));
+    MidiRxComplete(NULL, kIOReturnSuccess, (void *)(uintptr_t)sizeof(reply));
+    A8DJ_UsbControlPoll();                            // arms the restore for ID 10
+    A8DJ_Control c;
+    assert(A8DJ_UsbControlGet(&c) == 0 && c.mode == A8DJ_MODE_PHONO);
+    assert(!g.ctlRestorePending);                     // evaluated from that first reply
 }
 
 // The presence thread never posts the EP1 read; only the link thread does.
@@ -1012,6 +1029,7 @@ int main(int argc, char **argv)
     TestLinkThreadTeardown();
     TestRestoreOnlyOnArrival();
     TestArrivalWritesDefaults();
+    TestFirstReplyBeforeRestoreArms();
     TestPollDoesNotPostReader();
     TestStateFileIsOpenedSafely();
     TestLinkBackoff();
