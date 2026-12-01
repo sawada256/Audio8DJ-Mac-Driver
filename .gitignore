@@ -14,3 +14,5 @@ __pycache__/
 /tests/control_test
 /tests/config_file_test
 /tests/driver_client_test
+/tests/device_name_test
+/tests/localization_test
