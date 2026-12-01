@@ -30,7 +30,7 @@ Checks MIDI without audio, then latency, level and dropouts per route, with a MI
 |---|---|---|
 | 0 | `a8dj-ctl usb` (does not open the device) | Interfaces/alt settings with endpoints. **Note:** last line `EP1 (MIDI/control) on alt 0: yes/no`. With `yes` the driver can idle without reserved audio bandwidth |
 | 1 | `a8dj-ctl status` | `connected 1`, `midi 1`, `streaming 0`, `firmware` ≠ 0, `uframes 8`, `nbuf 4` (profile `low`), `linkAlt 0` (idle without audio bandwidth; `1` = firmware silent on alt 0, fallback active: please report) |
-| 2 | `a8dj-ctl get` | `known 1`, `mode` matching the LED (green = 0 TC vinyl, yellow = 1 CD/line, orange = 2 phono) |
+| 2 | `a8dj-ctl get` | `known 1`, `mode` matching the LED (<img src="assets/dot-green.svg" width="12" height="12" alt="green"> 0 TC vinyl, <img src="assets/dot-yellow.svg" width="12" height="12" alt="yellow"> 1 CD/line, <img src="assets/dot-orange.svg" width="12" height="12" alt="orange"> 2 phono) |
 | 3 | Run `a8dj-ctl watch`, press the mode switch on the device | Within ≤ 0.5 s a new block with the changed `mode` appears; one press switches one step |
 | 4 | `a8dj-ctl set mode=phono`, then `mode=tc-cd`, then `mode=tc-vinyl` | The LED follows each time. **Note:** do A and B switch together or only one? |
 | 5 | `a8dj-ctl set lock=1`, then press the switch on the device | Mode stays (switch locked). Afterwards `a8dj-ctl set lock=0` |

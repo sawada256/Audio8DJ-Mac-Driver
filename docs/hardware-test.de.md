@@ -30,7 +30,7 @@ Prüft MIDI ohne Audio, dann je Strecke Latenz, Pegel und Aussetzer, mit MIDI-Lo
 |---|---|---|
 | 0 | `a8dj-ctl usb` (öffnet das Gerät nicht) | Liste der Interfaces/Alt-Settings mit Endpunkten. **Notieren:** letzte Zeile `EP1 (MIDI/control) on alt 0: yes/no`. Bei `yes` kann der Treiber im Leerlauf ohne reservierte Audio-Bandbreite laufen |
 | 1 | `a8dj-ctl status` | `connected 1`, `midi 1`, `streaming 0`, `firmware` ≠ 0, `uframes 8`, `nbuf 4` (Profil `low`), `linkAlt 0` (Leerlauf ohne Audio-Bandbreite; `1` = Firmware antwortet auf alt 0 nicht, Rückfall aktiv: bitte melden) |
-| 2 | `a8dj-ctl get` | `known 1`, `mode` passend zur LED (grün = 0 TC Vinyl, gelb = 1 CD/Line, orange = 2 Phono) |
+| 2 | `a8dj-ctl get` | `known 1`, `mode` passend zur LED (<img src="assets/dot-green.svg" width="12" height="12" alt="grün"> 0 TC Vinyl, <img src="assets/dot-yellow.svg" width="12" height="12" alt="gelb"> 1 CD/Line, <img src="assets/dot-orange.svg" width="12" height="12" alt="orange"> 2 Phono) |
 | 3 | `a8dj-ctl watch` laufen lassen, Modus-Schalter am Gerät drücken | Innerhalb von ≤ 0,5 s erscheint ein neuer Block mit geändertem `mode` |
 | 4 | `a8dj-ctl set mode=phono`, dann `mode=tc-cd`, dann `mode=tc-vinyl` | LED wechselt jeweils. **Notieren:** Wechseln A und B gemeinsam oder nur einer? |
 | 5 | `a8dj-ctl set lock=1`, dann Schalter am Gerät drücken | Modus bleibt (Schalter gesperrt). Danach `a8dj-ctl set lock=0` |
