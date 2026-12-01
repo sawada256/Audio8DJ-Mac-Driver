@@ -22,9 +22,10 @@ Fork of [sawada256/Audio8DJ-Mac-Driver](https://github.com/sawada256/Audio8DJ-Ma
 | Input mode (timecode vinyl / CD-line / phono) | front panel only | also in software (app, `a8dj-ctl`), restored on reconnect |
 | Ground lifts, front-panel switch lock | – | adjustable |
 | Front-panel switch | firmware counts contact bounce as extra presses | debounced in the driver (400 ms) |
-| User interface | – | menu bar app: status, input mode, settings, loopback measurement |
+| Menu bar app | – | status and input mode in the menu; settings for device name, ground lifts, lock, latency, diagnostics with loopback measurement; English, German, Japanese ([details](docs/app.md)) |
+| Command line | `set-latency.sh`, `a8dj-watch.sh`, `a8dj-loopback` (in the source / ZIP) | also `a8dj-ctl` (status, input controls, MIDI loop test, device name); `a8dj-ctl` and `a8dj-loopback` installed in `/usr/local/bin` ([details](docs/cli.md)) |
 | Default latency profile | `safe` (2 ms × 4, 15.5 ms round trip*) | `low` (1 ms × 4, 9.6 ms round trip*) |
-| Diagnostics | status file, event log | also `a8dj-ctl status/get/set/watch/midiloop/usb`, warning about other programs holding the device (Chrome, UA Connect), `make hwtest` |
+| Diagnostics | status file, event log | also `a8dj-ctl status`, warning about other programs holding the device (Chrome, UA Connect), `make hwtest` |
 | Installer | – | backs up and removes other Audio 8 DJ drivers (sawada256, OpenA8DJ) |
 | Device name | `Audio 8 DJ` | `hn Audio 8 DJ` (re-assign setups and MIDI mappings once); renamable per device by serial number (app, `a8dj-ctl name`, config file), MIDI ports follow |
 | Tool and installer language | Japanese / English | English |
