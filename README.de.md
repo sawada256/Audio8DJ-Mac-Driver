@@ -108,4 +108,6 @@ make build && make install
 
 Eigener Code und Doku stehen unter [MIT](LICENSE). Das gilt für den Code von sawada256 und für die Ergänzungen dieses Forks. Die eingebettete Firmware ist nicht MIT, siehe [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.md). Die Belegung der Steuerbytes stammt als Protokollwissen aus Linux `snd-usb-caiaq` und OpenA8DJ, Code wurde daraus nicht übernommen.
 
+Danke an [sawada256](https://github.com/sawada256/Audio8DJ-Mac-Driver) für den Treiber, auf dem dieser Fork aufbaut, und an [OpenA8DJ](https://github.com/fersantxez/OpenA8DJ) für die Dokumentation der Steuerung des Audio 8 DJ.
+
 Entwicklung: [docs/development.md](docs/development.md) · Design und Plan: [PLAN/](PLAN/) · Änderungen: [CHANGELOG.md](CHANGELOG.md)

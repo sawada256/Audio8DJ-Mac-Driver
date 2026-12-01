@@ -100,3 +100,5 @@ make build && make install
 ## Origin and license
 
 Original code and documentation (sawada256's and this fork's additions) are [MIT](LICENSE). The embedded firmware is not MIT, see [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.md). The control byte layout comes as protocol knowledge from Linux `snd-usb-caiaq` and OpenA8DJ; no code was taken from either.
+
+Thanks to [sawada256](https://github.com/sawada256/Audio8DJ-Mac-Driver) for the driver this fork builds on, and to [OpenA8DJ](https://github.com/fersantxez/OpenA8DJ) for documenting the Audio 8 DJ's controls.

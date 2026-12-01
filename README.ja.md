@@ -121,3 +121,5 @@ make build && make install
 ## ライセンス
 
 独自コードと文書（sawada256とこのフォークの追加分）は [MIT](LICENSE) です。同梱ファームウェアはMITの対象外です。[第三者に関する表示](THIRD_PARTY_NOTICES.md)と[ファームウェア説明](firmware/README.md)をご確認ください。制御バイトの構成は、Linuxの `snd-usb-caiaq` とOpenA8DJからプロトコル知識として得たもので、コードは使用していません。
+
+このフォークの土台となったドライバーを公開した [sawada256](https://github.com/sawada256/Audio8DJ-Mac-Driver) と、Audio 8 DJの制御を解明した [OpenA8DJ](https://github.com/fersantxez/OpenA8DJ) に感謝します。
