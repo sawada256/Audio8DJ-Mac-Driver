@@ -23,6 +23,9 @@ audio_ring_test: audio_ring_test.c ../plugin/audio_ring.h
 midi_transport_test: midi_transport_test.c ../plugin/midi_fifo.h ../plugin/midi_queue.h ../plugin/status_file.h
 	$(CC) -O2 -Wall -Wextra -Werror -o $@ midi_transport_test.c
 
+device_name_test: device_name_test.c ../plugin/device_name_inc.h
+	$(CC) -O2 -Wall -Wextra -Werror -I../plugin -o $@ device_name_test.c
+
 control_test: control_test.c ../plugin/a8dj_control.h
 	$(CC) -O2 -Wall -Wextra -Werror -I../plugin -o $@ control_test.c
 
@@ -32,8 +35,9 @@ config_file_test: config_file_test.swift ../app/Sources/ConfigFile.swift
 driver_client_test: driver_client_test.swift ../app/Sources/DriverClient.swift
 	swiftc -swift-version 5 -parse-as-library -O -o $@ driver_client_test.swift ../app/Sources/DriverClient.swift
 
-test: control_test config_file_test driver_client_test pack_test midi_test lifecycle_test usb_lifecycle_test audio_ring_test midi_transport_test
+test: control_test device_name_test config_file_test driver_client_test pack_test midi_test lifecycle_test usb_lifecycle_test audio_ring_test midi_transport_test
 	./control_test
+	./device_name_test
 	./config_file_test
 	./driver_client_test
 	./pack_test
@@ -47,6 +51,6 @@ test: control_test config_file_test driver_client_test pack_test midi_test lifec
 	bash selftest_test.sh
 
 clean:
-	rm -f control_test config_file_test driver_client_test pack_test midi_test lifecycle_test usb_lifecycle_test audio_ring_test midi_transport_test
+	rm -f control_test device_name_test config_file_test driver_client_test pack_test midi_test lifecycle_test usb_lifecycle_test audio_ring_test midi_transport_test
 
 .PHONY: all test clean

@@ -10,7 +10,7 @@ case "$mode" in
 esac
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/a8dj-sanitize.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT HUP INT TERM
-for test in midi_test audio_ring_test midi_transport_test lifecycle_test usb_lifecycle_test; do
+for test in device_name_test midi_test audio_ring_test midi_transport_test lifecycle_test usb_lifecycle_test; do
     set --
     case "$test" in
         lifecycle_test) set -- -framework CoreAudio -framework CoreFoundation ;;
