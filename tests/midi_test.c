@@ -3,7 +3,7 @@
 // three byte message routinely arrives as [90 3c] then [40]; that split is
 // reproduced verbatim below from a live `a8dj midi` run.
 //
-// The parser lives in plugin/midi.c. CoreMIDI is stubbed out so this can run
+// The parser lives in plugin/midi_parser_inc.h. CoreMIDI is stubbed out so this can run
 // as a plain command line test.
 
 #include <stdio.h>
@@ -11,7 +11,7 @@
 #include <stdint.h>
 #include <string.h>
 
-// ---- stub standing in for CoreMIDI -------------------------------------
+// Stub standing in for CoreMIDI.
 
 static uint8_t gEmitted[16384];
 static int     gEmittedLen;
@@ -29,7 +29,7 @@ static void TestEmit(const uint8_t *b, int n)
 #define EMIT_FN TestEmit
 #include "midi_parser_inc.h"
 
-// ---- test vectors -------------------------------------------------------
+// Test vectors.
 
 struct Chunk { int len; uint8_t b[8]; };
 

@@ -15,7 +15,7 @@ static int restartAllowed;
 static int timingChanges;
 static int linkUps, linkDowns, polls, controlChanges, controlSets;
 /** No-op work item; dispatch_sync_f() with it waits until gNotifyQueue has drained. */
-static void Flush(void *u) { (void)u; } // a rate change restarts USB under running clients
+static void Flush(void *u) { (void)u; }
 /** Reads a UInt32 global property through the driver's GetPropertyData and asserts it succeeds. */
 static UInt32 Scalar(AudioObjectID object, AudioObjectPropertySelector selector)
 {

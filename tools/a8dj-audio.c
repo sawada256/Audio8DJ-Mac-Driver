@@ -6,7 +6,7 @@
  * state. This queries the properties that actually matter for getting the ring
  * buffer phase right: stream counts, latency, safety offset and running state.
  *
- * Build: make a8dj-audio
+ * Build: scripts/build.sh
  */
 
 #include <CoreAudio/CoreAudio.h>

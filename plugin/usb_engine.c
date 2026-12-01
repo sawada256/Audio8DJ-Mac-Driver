@@ -1716,7 +1716,7 @@ static int DriftAdjust(void)
 
     long err = (long)FrameDistance(g.outFrames, g.deviceFrames + g.leadFrames);
     if (!g.driftPrimed) { g.driftAvg = (double)err; g.driftPrimed = 1; }
-    g.driftAvg += ((double)err - g.driftAvg) * 0.002;   // ~1 s time constant
+    g.driftAvg += ((double)err - g.driftAvg) * 0.002;   // per OUT transfer: ~0.5 s at 1 ms transfers, ~1 s at 2 ms
     g.lastDriftErr = (long)g.driftAvg;
 
     int adjust = 0;

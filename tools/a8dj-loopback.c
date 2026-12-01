@@ -348,7 +348,7 @@ static void Dropouts(size_t from, size_t to, long lag)
         amp[b] = sqrt(ci * ci + cq * cq) / sqrt(ri * ri + rq * rq);
         ph[b] = atan2(cq, ci) - atan2(rq, ri);
     }
-    // Reference level/phase: median-ish via mean of the middle.
+    // Reference level/phase: mean level and circular mean phase over all blocks.
     double sa = 0, sc = 0, ss = 0;
     for (size_t b = 0; b < nb; b++) { sa += amp[b]; sc += cos(ph[b]); ss += sin(ph[b]); }
     double ma = sa / nb, mp = atan2(ss, sc);
