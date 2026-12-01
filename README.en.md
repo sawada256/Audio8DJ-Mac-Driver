@@ -12,6 +12,25 @@ Fork of [sawada256/Audio8DJ-Mac-Driver](https://github.com/sawada256/Audio8DJ-Ma
 - **Menu bar app** "hn Audio 8 DJ": status and input mode in the menu; a settings window for every individual value (ground lifts, lock, each latency key, diagnostics, loopback measurement).
 - **Universal binaries** (arm64 + x86_64), macOS 11 and later.
 
+## Differences from sawada256's original
+
+| | [sawada256/Audio8DJ-Mac-Driver](https://github.com/sawada256/Audio8DJ-Mac-Driver) | hn Audio 8 DJ (this fork) |
+|---|---|---|
+| macOS | 12 Monterey and later | 11 Big Sur and later |
+| Architecture | Universal (arm64 + x86_64), Apple Silicon first | Universal (arm64 + x86_64), Intel and Apple Silicon |
+| MIDI | only while an app streams audio | as soon as the device is plugged in, independent of audio |
+| Input mode (timecode vinyl / CD-line / phono) | front panel only | also in software (app, `a8dj-ctl`), restored on reconnect |
+| Ground lifts, front-panel switch lock | – | adjustable |
+| Front-panel switch | firmware counts contact bounce as extra presses | debounced in the driver (400 ms) |
+| User interface | – | menu bar app: status, input mode, settings, loopback measurement |
+| Default latency profile | `safe` (2 ms × 4, 15.5 ms round trip*) | `low` (1 ms × 4, 9.6 ms round trip*) |
+| Diagnostics | status file, event log | also `a8dj-ctl status/get/set/watch/midiloop/usb`, warning about other programs holding the device (Chrome, UA Connect), `make hwtest` |
+| Installer | – | backs up and removes other Audio 8 DJ drivers (sawada256, OpenA8DJ) |
+| Device name | `Audio 8 DJ` | `hn Audio 8 DJ` (re-assign setups and MIDI mappings once) |
+| Tool and installer language | Japanese / English | English |
+
+\* Measured on an M3 Pro, macOS 15, 48 kHz, buffer 64, output A to input C. The audio engine and firmware upload come from sawada256; both drivers showed the same dropouts while Chrome was running.
+
 ## Install
 
 1. Quit DAWs and Traktor.

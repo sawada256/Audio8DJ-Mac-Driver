@@ -12,6 +12,25 @@ Fork von [sawada256/Audio8DJ-Mac-Driver](https://github.com/sawada256/Audio8DJ-M
 - **Menüleisten-App** „hn Audio 8 DJ“: Status und Eingangswahl im Menü. Im Einstellungsfenster stehen alle Einzelwerte: Ground Lift, Sperre, jeder Latenz-Parameter, Diagnose, Loopback-Messung.
 - **Universal Binary** (arm64 + x86_64), ab macOS 11.
 
+## Unterschiede zum Original von sawada256
+
+| | [sawada256/Audio8DJ-Mac-Driver](https://github.com/sawada256/Audio8DJ-Mac-Driver) | hn Audio 8 DJ (dieser Fork) |
+|---|---|---|
+| macOS | ab 12 Monterey | ab 11 Big Sur |
+| Architektur | Universal (arm64 + x86_64), Schwerpunkt Apple Silicon | Universal (arm64 + x86_64), Intel und Apple Silicon |
+| MIDI | nur solange eine App Audio streamt | sobald das Gerät angesteckt ist, unabhängig von Audio |
+| Eingangswahl (Timecode Vinyl / CD-Line / Phono) | nur am Gerät | auch per Software (App, `a8dj-ctl`), Zustand wird beim Anstecken wiederhergestellt |
+| Ground Lift, Sperre des Geräteschalters | – | einstellbar |
+| Geräteschalter | Firmware zählt Prellen als mehrere Drücke | Entprellung im Treiber (400 ms) |
+| Bedienoberfläche | – | Menüleisten-App mit Status, Eingangswahl, Einstellungen, Loopback-Messung |
+| Standard-Latenzprofil | `safe` (2 ms × 4, 15,5 ms Roundtrip*) | `low` (1 ms × 4, 9,6 ms Roundtrip*) |
+| Diagnose | Statusdatei, Event-Log | zusätzlich `a8dj-ctl status/get/set/watch/midiloop/usb`, Warnung bei fremden USB-Zugriffen (Chrome, UA Connect), `make hwtest` |
+| Installer | – | sichert und entfernt andere Audio-8-DJ-Treiber (sawada256, OpenA8DJ) |
+| Gerätename | `Audio 8 DJ` | `hn Audio 8 DJ` (Setups und MIDI-Mappings einmal umstellen) |
+| Sprache von Tools und Installer | Japanisch / Englisch | Englisch |
+
+\* Gemessen auf einem M3 Pro mit macOS 15, 48 kHz, Puffer 64, Ausgang A → Eingang C. Audio-Engine und Firmware-Upload stammen von sawada256; beide Treiber zeigten bei laufendem Chrome dieselben Aussetzer.
+
 ## Funktionen
 
 - 8 Eingänge und 8 Ausgänge (Stereo-Paare A–D), 44,1 / 48 / 88,2 / 96 kHz, 24 Bit auf USB-Seite.
