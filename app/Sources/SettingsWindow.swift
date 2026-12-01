@@ -1,6 +1,6 @@
 import AppKit
 
-/// Every individual setting: ground lifts, lock, latency keys, diagnostics.
+/// Every individual setting: device name, ground lifts, lock, latency keys, diagnostics.
 ///
 /// The window is built lazily on first ``show()`` and kept (not released) when closed.
 final class SettingsWindow: NSObject, NSTextFieldDelegate {
@@ -32,6 +32,12 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
     private var fields: [String: NSTextField] = [:]
     /// Preset menu: ``ConfigFile/presets`` plus ``custom``.
     private let profile = NSPopUpButton()
+    /// The connected device's own name (`name.<serial>=`); empty means the default.
+    private let nameField = NSTextField(string: "")
+    private let nameSave = NSButton(title: "Speichern", target: nil, action: nil)
+    private let serialLabel = NSTextField(wrappingLabelWithString: "")
+    /// Serial number the name field was loaded for.
+    private var nameSerial = ""
     private let diagnostics = NSTextField(labelWithString: "")
     private let loopbackOutput = NSTextView()
     private let loopbackButton = NSButton(title: "Loopback-Test…", target: nil, action: nil)
@@ -50,6 +56,7 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
     /// Builds the window if needed, reloads the config file and brings the window to front.
     func show() {
         if window == nil { build() }
+        loadName()
         loadLatency()
         refresh()
         NSApp.activate(ignoringOtherApps: true)
@@ -70,6 +77,8 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
             check.isEnabled = known
         }
         let status = driver.status() ?? [:]
+        let serial = status["connected"] as? Bool == true ? status["serial"] as? String ?? "" : ""
+        if serial != nameSerial { loadName() }
         let value = { (key: String) in (status[key] as? Int).map(String.init) ?? "–" }
         diagnostics.stringValue = """
         Verbunden \(status["connected"] as? Bool == true ? "ja" : "nein") · Streaming \(status["streaming"] as? Bool == true ? "ja" : "nein") · MIDI \(status["midi"] as? Bool == true ? "aktiv" : "aus") · Firmware \(value("firmware"))
@@ -87,6 +96,14 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
         stack.alignment = .leading
         stack.spacing = 8
         stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
+
+        stack.addArrangedSubview(heading("Gerät"))
+        nameField.widthAnchor.constraint(equalToConstant: 200).isActive = true
+        nameSave.target = self
+        nameSave.action = #selector(saveName)
+        stack.addArrangedSubview(row("Name", NSStackView(views: [nameField, nameSave])))
+        serialLabel.preferredMaxLayoutWidth = 520
+        stack.addArrangedSubview(serialLabel)
 
         stack.addArrangedSubview(heading("Eingänge"))
         for (key, title) in Self.lifts {
@@ -186,6 +203,34 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
         guard let key = sender.identifier?.rawValue else { return }
         if driver.setControl([key: sender.state == .on]) != noErr { NSSound.beep() }
         refresh()
+    }
+
+    /// Fills the name field for the connected device from the config file.
+    ///
+    /// Without a connected device (or a driver that reports no serial number)
+    /// the field is disabled, since the name belongs to one device.
+    private func loadName() {
+        let status = driver.status() ?? [:]
+        nameSerial = status["connected"] as? Bool == true ? status["serial"] as? String ?? "" : ""
+        let connected = !nameSerial.isEmpty
+        nameField.stringValue = connected ? ConfigFile.name(for: nameSerial, in: ConfigFile.load().text) ?? "" : ""
+        nameField.placeholderString = status["name"] as? String ?? "hn Audio 8 DJ"
+        nameField.isEnabled = connected
+        nameSave.isEnabled = connected
+        serialLabel.stringValue = connected
+            ? "Seriennummer \(nameSerial) · leer = Standardname. Greift, sobald keine App das Gerät nutzt; manche DAWs zeigen ihn erst nach einem Neustart."
+            : "Kein Gerät verbunden."
+        serialLabel.textColor = .secondaryLabelColor
+    }
+
+    /// Writes the name field as the connected device's own name.
+    @objc private func saveName() {
+        guard !nameSerial.isEmpty else { return }
+        do {
+            try ConfigFile.saveName(nameField.stringValue, for: nameSerial)
+        } catch {
+            alert("\(ConfigFile.path) konnte nicht geschrieben werden: \(error.localizedDescription)")
+        }
     }
 
     /// Fills the latency fields and the profile menu from the config file.

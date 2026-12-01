@@ -112,6 +112,71 @@ enum ConfigFile {
         try render(config, preserving: original).write(toFile: path, atomically: true, encoding: .utf8)
     }
 
+    /// Splits a config line into trimmed key and value; `nil` for comments and lines without `=`.
+    private static func keyValue(_ raw: Substring) -> (key: String, value: String)? {
+        let line = raw.trimmingCharacters(in: .whitespaces)
+        if line.hasPrefix("#") { return nil }
+        let parts = line.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 2 else { return nil }
+        return (parts[0].trimmingCharacters(in: .whitespaces),
+                parts[1].trimmingCharacters(in: .whitespaces))
+    }
+
+    /// The device's own name (`name.<serial>=`), as the driver reads it
+    /// (plugin/device_name_inc.h): the last line wins, an empty value counts as absent.
+    ///
+    /// - Parameters:
+    ///   - serial: USB serial number from the driver status.
+    ///   - text: Contents of the config file.
+    /// - Returns: The name, or `nil` if the device has none of its own.
+    static func name(for serial: String, in text: String) -> String? {
+        var name: String?
+        for raw in text.split(separator: "\n") {
+            if let line = keyValue(raw), line.key == "name.\(serial)" {
+                name = line.value.isEmpty ? nil : line.value
+            }
+        }
+        return name
+    }
+
+    /// Sets the device's `name.<serial>=` line like `a8dj-ctl name`: the first
+    /// line is replaced, duplicates are dropped, a missing line is appended,
+    /// and an empty name removes it. Only the first line of `name` counts.
+    ///
+    /// - Parameters:
+    ///   - name: New name.
+    ///   - serial: USB serial number from the driver status.
+    ///   - original: Current file contents whose other lines are kept.
+    /// - Returns: The new file contents, ending in a newline unless empty.
+    static func renderName(_ name: String, for serial: String, preserving original: String) -> String {
+        let key = "name.\(serial)"
+        let value = (name.split(whereSeparator: \.isNewline).first.map(String.init) ?? "")
+            .trimmingCharacters(in: .whitespaces)
+        var written = value.isEmpty
+        var lines: [String] = []
+        for raw in original.split(separator: "\n") {
+            if keyValue(raw)?.key == key {
+                if !written { lines.append("\(key)=\(value)") }
+                written = true
+            } else {
+                lines.append(String(raw))
+            }
+        }
+        if !written { lines.append("\(key)=\(value)") }
+        return lines.isEmpty ? "" : lines.joined(separator: "\n") + "\n"
+    }
+
+    /// Writes the device's name atomically, keeping the file's other lines.
+    ///
+    /// - Parameters:
+    ///   - name: New name, empty to remove the device's own name.
+    ///   - serial: USB serial number from the driver status.
+    /// - Throws: The file system error if the file cannot be written.
+    static func saveName(_ name: String, for serial: String) throws {
+        let original = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+        try renderName(name, for: serial, preserving: original).write(toFile: path, atomically: true, encoding: .utf8)
+    }
+
     /// The converter/FIFO part of a8dj-loopback's round trip ("hardware path ... = X ms"),
     /// split evenly between input and output since one cable cannot tell them apart.
     ///

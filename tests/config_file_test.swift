@@ -37,6 +37,17 @@ struct ConfigFileTest {
         let hw = ConfigFile.hwLatencyUs(fromLoopbackOutput: output)
         precondition(hw?.inUs == 1052 && hw?.outUs == 1052)
         precondition(ConfigFile.hwLatencyUs(fromLoopbackOutput: "garbage") == nil)
-        print("PASS: config parse/render keeps unknown lines, presets, profiles, loopback latency parse")
+        // Per-device names: read and written by serial number, other lines kept.
+        let names = "name=Studio\nname.SN-A = Live \nname.SN-B=Other\n# name.SN-A=Old\n"
+        precondition(ConfigFile.name(for: "SN-A", in: names) == "Live")
+        precondition(ConfigFile.name(for: "SN-C", in: names) == nil, "the default is not the device's own name")
+        precondition(ConfigFile.name(for: "SN-A", in: "name.SN-A=\n") == nil)
+        let renamed = ConfigFile.renderName("Stage", for: "SN-A", preserving: names)
+        precondition(renamed == "name=Studio\nname.SN-A=Stage\nname.SN-B=Other\n# name.SN-A=Old\n")
+        precondition(ConfigFile.renderName(" Two\nLines ", for: "SN-C", preserving: "uframes=8")
+                     == "uframes=8\nname.SN-C=Two\n")
+        precondition(ConfigFile.renderName("", for: "SN-A", preserving: "name.SN-A=Live\nname.SN-A=Dup\nnbuf=3\n")
+                     == "nbuf=3\n")
+        print("PASS: config parse/render keeps unknown lines, presets, profiles, loopback latency parse, device names")
     }
 }
