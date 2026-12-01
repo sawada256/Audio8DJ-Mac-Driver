@@ -1,5 +1,7 @@
 # Menu bar app
 
+[Deutsch](app.de.md) · [日本語](app.ja.md)
+
 The app "hn Audio 8 DJ" lives in the menu bar. It talks to the driver through its CoreAudio properties; quitting or restarting it never interrupts audio or MIDI.
 
 ## Menu

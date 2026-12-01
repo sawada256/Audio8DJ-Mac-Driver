@@ -1,6 +1,6 @@
 # hn Audio 8 DJ
 
-[English](README.md) · [日本語](README.ja.md) · [App](docs/app.md) · [Kommandozeile](docs/cli.md) · [Hardware-Test](docs/hardware-test.de.md)
+[English](README.md) · [日本語](README.ja.md) · [App](docs/app.de.md) · [Kommandozeile](docs/cli.md) · [Hardware-Test](docs/hardware-test.de.md)
 
 Inoffizieller Audio- und MIDI-Treiber für das Native Instruments **Audio 8 DJ** auf macOS 11 Big Sur bis zum aktuellen macOS, für Intel und Apple Silicon. Gedacht für DJing mit Traktor (Timecode-Vinyl/DVS) und Producing (Traktor, Bitwig, Ableton …). Kein offizielles Produkt von Native Instruments.
 
@@ -22,7 +22,7 @@ Fork von [sawada256/Audio8DJ-Mac-Driver](https://github.com/sawada256/Audio8DJ-M
 | Eingangswahl (Timecode Vinyl / CD-Line / Phono) | nur am Gerät | auch per Software (App, `a8dj-ctl`), Zustand wird beim Anstecken wiederhergestellt |
 | Ground Lift, Sperre des Geräteschalters | – | einstellbar |
 | Geräteschalter | Firmware zählt Prellen als mehrere Drücke | Entprellung im Treiber (400 ms) |
-| Menüleisten-App | – | Status und Eingangswahl im Menü; Einstellungen für Gerätename, Ground Lift, Sperre, Latenz, Diagnose mit Loopback-Messung; Englisch, Deutsch, Japanisch ([Details](docs/app.md)) |
+| Menüleisten-App | – | Status und Eingangswahl im Menü; Einstellungen für Gerätename, Ground Lift, Sperre, Latenz, Diagnose mit Loopback-Messung; Englisch, Deutsch, Japanisch ([Details](docs/app.de.md)) |
 | Kommandozeile | `set-latency.sh`, `a8dj-watch.sh`, `a8dj-loopback` (im Quellcode / ZIP) | zusätzlich `a8dj-ctl` (Status, Eingänge, MIDI-Loop-Test, Gerätename); `a8dj-ctl` und `a8dj-loopback` in `/usr/local/bin` installiert ([Details](docs/cli.md)) |
 | Standard-Latenzprofil | `safe` (2 ms × 4, 15,5 ms Roundtrip*) | `low` (1 ms × 4, 9,6 ms Roundtrip*) |
 | Diagnose | Statusdatei, Event-Log | zusätzlich `a8dj-ctl status`, Warnung bei fremden USB-Zugriffen (Chrome, UA Connect), `make hwtest` |
@@ -68,7 +68,7 @@ Beende Google Chrome und UA Connect, während du mit dem Interface arbeitest. Si
 - **Einstellungen:** Gerätename, Ground Lift, Sperre, Latenz und Diagnose mit Loopback-Messung. Latenzwerte und Name greifen, sobald keine App mehr das Gerät nutzt. Samplerate und Puffergröße stellt die DAW ein.
 - **Sprache:** Englisch, Deutsch oder Japanisch, unter Einstellungen → App → Sprache. Standard ist die Sprache von macOS, sonst Englisch. Beim Umschalten startet die App neu, Audio und MIDI laufen weiter.
 
-Alle Ansichten (englisch): [docs/app.md](docs/app.md).
+Alle Ansichten: [docs/app.de.md](docs/app.de.md).
 
 ### Kommandozeile
 

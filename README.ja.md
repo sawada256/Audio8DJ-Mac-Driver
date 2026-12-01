@@ -1,6 +1,6 @@
 # hn Audio 8 DJ
 
-[English](README.md) · [Deutsch](README.de.md) · [アプリ](docs/app.md) · [コマンドライン](docs/cli.md) · [インストール](docs/installation.md) · [困ったとき](docs/troubleshooting.md)
+[English](README.md) · [Deutsch](README.de.md) · [アプリ](docs/app.ja.md) · [コマンドライン](docs/cli.md) · [インストール](docs/installation.md) · [困ったとき](docs/troubleshooting.md)
 
 Native Instruments **Audio 8 DJ** 用の非公式オーディオ・MIDIドライバーです。macOS 11 Big Surから最新のmacOSまで、IntelとApple Siliconに対応します。Traktorでのタイムコード（DVS）DJと、Traktor・Bitwig・Abletonなどでの制作を想定しています。Native Instrumentsの公式製品ではありません。
 
@@ -25,7 +25,7 @@ Native Instruments **Audio 8 DJ** 用の非公式オーディオ・MIDIドライ
 | 入力モード（TC Vinyl / CD-Line / Phono） | 本体スイッチのみ | ソフトウェアからも（アプリ、`a8dj-ctl`）、再接続時に復元 |
 | グラウンドリフト、本体スイッチのロック | – | 設定可能 |
 | 本体スイッチ | ファームウェアが接点のチャタリングを複数回の押下として数える | ドライバーでチャタリング除去（400 ms） |
-| メニューバーアプリ | – | メニューで状態と入力モード、設定でデバイス名・グラウンドリフト・ロック・レイテンシー・ループバック測定付きの診断。日本語・英語・ドイツ語（[詳細・英語](docs/app.md)） |
+| メニューバーアプリ | – | メニューで状態と入力モード、設定でデバイス名・グラウンドリフト・ロック・レイテンシー・ループバック測定付きの診断。日本語・英語・ドイツ語（[詳細](docs/app.ja.md)） |
 | コマンドライン | `set-latency.sh`、`a8dj-watch.sh`、`a8dj-loopback`（ソース / ZIP内） | 加えて `a8dj-ctl`（状態、入力設定、MIDIループテスト、デバイス名）。`a8dj-ctl` と `a8dj-loopback` は `/usr/local/bin` にインストール（[詳細・英語](docs/cli.md)） |
 | 既定のレイテンシープロファイル | `safe`（2 ms × 4、往復15.5 ms*） | `low`（1 ms × 4、往復9.6 ms*） |
 | 診断 | ステータスファイル、イベントログ | 加えて `a8dj-ctl status`、デバイスを保持する他のプログラム（Chrome、UA Connect）の警告、`make hwtest` |
@@ -64,7 +64,7 @@ Google ChromeとUA Connectは、インターフェイスの使用中は終了し
 - **設定:** デバイス名、グラウンドリフト、スイッチのロック、レイテンシー、ループバック測定付きの診断。レイテンシーと名前は、デバイスを使用するアプリがなくなると反映されます。
 - **言語:** 日本語・英語・ドイツ語（設定 → アプリ → 言語、既定はmacOSの言語）。切り替えるとアプリが再起動しますが、オーディオとMIDIは停止しません。日本語訳は機械翻訳のため、改善のご提案を歓迎します。
 
-アプリの全画面（英語）: [docs/app.md](docs/app.md)
+アプリの全画面: [docs/app.ja.md](docs/app.ja.md)
 
 ### コマンドライン
 
@@ -115,7 +115,7 @@ make build && make install
 
 - [導入・更新・削除 / Installation](docs/installation.md)
 - [MIDI常駐・バックグラウンド・録音許可 / Permissions](docs/permissions.md)
-- [メニューバーアプリ / Menu bar app](docs/app.md)
+- [メニューバーアプリ / Menu bar app](docs/app.ja.md)
 - [コマンドライン / Command line](docs/cli.md)
 - [トラブルシューティング / Troubleshooting](docs/troubleshooting.md)
 - [動作条件・既知の制約 / Compatibility](docs/compatibility.md)
