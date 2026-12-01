@@ -249,7 +249,7 @@ void A8DJ_UsbGetStats(A8DJ_Stats *out);
 /**
  * Recent control state changes as text, oldest first (diagnostics).
  *
- * One line per change: age in ms, ms since the last READ_IO poll, and the six
+ * One line per change: age in ms, ms since the last READ_IO poll ("-" if none yet), and the six
  * raw control bytes in hex. Keeps the last 16 changes; entries are read
  * without synchronisation and may be torn.
  *

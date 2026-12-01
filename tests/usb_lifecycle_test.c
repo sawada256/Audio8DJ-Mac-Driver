@@ -918,6 +918,7 @@ static void TestEp1Diagnostics(void)
     assert(st.ep1LastResult == (int)kIOReturnNotResponding);
     // Every reported state change counts, so a bouncing switch shows up as >1.
     unsigned changes = st.ctlChanges;
+    gLastPollSent = 0;                               // no READ_IO poll sent yet on this link
     const uint8_t next[] = { EP1_CMD_READ_IO, 1, 2, 3, 2, 2, 0 };
     memcpy(g.midiRx, next, sizeof(next));
     MidiRxComplete(NULL, kIOReturnSuccess, (void *)(uintptr_t)sizeof(next));
@@ -928,6 +929,8 @@ static void TestEp1Diagnostics(void)
     char history[1024];
     A8DJ_UsbControlHistory(history, sizeof(history));
     assert(strstr(history, "01 02 03 02 02 00") && strstr(history, "00 02 03 01 02 00"));
+    // A report before the first poll has no poll distance, not a huge number.
+    assert(strstr(history, "poll+- 01 02 03 02 02 00"));
     LoadConfig();
     assert(gLinkAltKey == -1);
     ApplyKey("link_alt=1\n");

@@ -55,7 +55,7 @@ static void UnpackControl(uint64_t v, uint8_t raw[A8DJ_CONTROL_BYTES])
 // Recent control state changes, for diagnosing the front-panel switch.
 // ponytail: unsynchronised ring, a reader can see a torn entry; diagnostics only.
 #define CTL_HISTORY 16u   ///< Entries kept in gCtlHistory.
-static struct { uint64_t at, packed, sincePoll; } gCtlHistory[CTL_HISTORY];   ///< change time (ticks), packed bytes, ticks since the last READ_IO poll
+static struct { uint64_t at, packed, sincePoll; } gCtlHistory[CTL_HISTORY];   ///< change time (ticks), packed bytes, ticks since the last READ_IO poll (UINT64_MAX: none yet)
 static _Atomic unsigned gCtlHistoryHead;   ///< total entries written; next index is head % CTL_HISTORY
 static _Atomic uint64_t gLastPollSent;     ///< tick of the last READ_IO sent by A8DJ_UsbControlPoll
 
@@ -99,7 +99,7 @@ static void StoreControl(const uint8_t raw[A8DJ_CONTROL_BYTES])
         unsigned i = gCtlHistoryHead % CTL_HISTORY;
         gCtlHistory[i].at = now;
         gCtlHistory[i].packed = v;
-        gCtlHistory[i].sincePoll = now - gLastPollSent;
+        gCtlHistory[i].sincePoll = gLastPollSent ? now - gLastPollSent : UINT64_MAX;   // none before the first poll
         gCtlHistoryHead++;
     }
 }
@@ -147,7 +147,7 @@ static void DebounceFix(void)
 
 /**
  * Formats the recent state changes, oldest first, one per line:
- * age in ms, ms since the last READ_IO poll, raw control bytes.
+ * age in ms, ms since the last READ_IO poll ("-" if none yet), raw control bytes.
  * See usb_engine.h.
  */
 void A8DJ_UsbControlHistory(char *buf, size_t cap)
@@ -165,9 +165,11 @@ void A8DJ_UsbControlHistory(char *buf, size_t cap)
         uint8_t r[A8DJ_CONTROL_BYTES];
         UnpackControl(gCtlHistory[i].packed, r);
         double age = (double)(now - gCtlHistory[i].at) * tb.numer / tb.denom / 1e6;
-        double poll = (double)gCtlHistory[i].sincePoll * tb.numer / tb.denom / 1e6;
+        char poll[24] = "-";
+        if (gCtlHistory[i].sincePoll != UINT64_MAX)
+            snprintf(poll, sizeof(poll), "%.0fms", (double)gCtlHistory[i].sincePoll * tb.numer / tb.denom / 1e6);
         int w = snprintf(buf + used, cap - used,
-                         "-%.0fms poll+%.0fms %02x %02x %02x %02x %02x %02x\n",
+                         "-%.0fms poll+%s %02x %02x %02x %02x %02x %02x\n",
                          age, poll, r[0], r[1], r[2], r[3], r[4], r[5]);
         if (w < 0) break;
         used += (size_t)w;
