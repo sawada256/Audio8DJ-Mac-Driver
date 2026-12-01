@@ -741,7 +741,7 @@ static void ForeignAdd(char *list, size_t cap, const char *name)
 {
     size_t n = strlen(name);
     for (const char *p = list; (p = strstr(p, name)); p += n)
-        if ((p == list || p[-2] == ',') && (p[n] == 0 || p[n] == ',')) return;
+        if ((p == list || (p >= list + 2 && p[-2] == ',' && p[-1] == ' ')) && (p[n] == 0 || p[n] == ',')) return;
     size_t used = strlen(list);
     snprintf(list + used, cap - used, "%s%s", used ? ", " : "", name);
 }

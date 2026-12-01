@@ -1021,6 +1021,11 @@ static void TestForeignClients(void)
     ForeignAdd(list, sizeof(list), "UA Connect");
     ForeignAdd(list, sizeof(list), "Google Chrome");                                     // listed once
     assert(!strcmp(list, "Google Chrome, UA Connect"));
+    // A name found one character into the list must not read before the buffer
+    // (ASan in tests/sanitize.sh catches the out-of-bounds read).
+    char tight[8] = "XY";
+    ForeignAdd(tight, sizeof(tight), "Y");
+    assert(!strcmp(tight, "XY, Y"));
     SetForeignClients(list);
     A8DJ_Stats st;
     A8DJ_UsbGetStats(&st);
