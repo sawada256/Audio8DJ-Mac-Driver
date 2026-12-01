@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.3.0]
 
 - Device name configurable per device by USB serial number: `name=` and `name.<serial>=` in `/Users/Shared/audio8dj.conf`, `a8dj-ctl name`, name field in the app settings. Applies between sessions; the status reports `name` and `serial`.
 - MIDI ports are named after the device and have fixed unique IDs; `a8dj-ctl midiloop` finds them by ID.
