@@ -1,6 +1,6 @@
 # hn Audio 8 DJ
 
-[Deutsch](README.de.md) · [Japanese (upstream original)](README.ja.md) · [Hardware test](docs/hardware-test.md)
+[Deutsch](README.de.md) · [Japanese (upstream original)](README.ja.md) · [App](docs/app.md) · [Command line](docs/cli.md) · [Hardware test](docs/hardware-test.md)
 
 Unofficial audio and MIDI driver for the Native Instruments **Audio 8 DJ** on macOS 11 Big Sur through current macOS, Intel and Apple Silicon. Built for DJing with Traktor (timecode vinyl / DVS) and producing (Traktor, Bitwig, Ableton …). Not an official Native Instruments product.
 
@@ -45,17 +45,36 @@ Uninstall: `sudo bash '/Library/Application Support/hnAudio8DJ/manage.sh' uninst
 
 ## Use
 
+Quit Google Chrome and UA Connect while working with the interface: they hold the device and delay its audio. The menu bar app warns when this happens ([details](docs/troubleshooting.md#other-programs-holding-the-device)).
+
+### App
+
 <img src="docs/assets/app-menu-item.png" width="360" alt="Menu bar menu"> <img src="docs/assets/app-device.png" width="420" alt="Settings window, Device tab">
+
+- **Menu bar:** gray = not connected, green = connected, yellow = dropouts/resyncs in the last 10 s or another program holds the device. Choose the input mode from the menu.
+- **Settings:** device name, ground lifts, lock, latency, diagnostics with loopback measurement. Latency values and the name apply once no app uses the device; sample rate and buffer size are set in the DAW.
+- **Language:** English, German or Japanese (Settings → App → Language; default follows macOS, English otherwise). Switching restarts the app; audio and MIDI keep running.
 
 All screens: [docs/app.md](docs/app.md).
 
-- **Menu bar:** gray = not connected, green = connected, yellow = dropouts/resyncs in the last 10 s. Choose the input mode from the menu.
-- **Settings:** ground lifts, lock, latency. Latency values apply once no app uses the device; sample rate and buffer size are set in the DAW.
-- **App language:** English, German or Japanese (Settings → App → Language; default follows macOS, English otherwise). Switching restarts the app; audio and MIDI keep running.
-- **Terminal:** `a8dj-ctl status | get | set mode=phono | watch | midiloop`.
-- **Device name:** in Settings, or `a8dj-ctl name "A8 Live"` for the connected device and `a8dj-ctl name --default "Studio"` for all others. Stored as `name.<serial>=` and `name=` in `/Users/Shared/audio8dj.conf`; the MIDI ports become "<name> MIDI In/Out". Applies once no app uses the device. Some apps show the new name only after a restart and may ask you to select the device again once.
-- **Dropouts:** quit Google Chrome and UA Connect; they hold the device and delay its audio. The menu bar app warns when this happens ([details](docs/troubleshooting.md#other-programs-holding-the-device)).
-- **Latency profiles:** `bash scripts/set-latency.sh low|fast|mid|safe|show` (`/Users/Shared/audio8dj.conf`).
+### Command line
+
+| Command | What it does |
+|---|---|
+| `a8dj-ctl status` | Driver status and counters, other programs holding the device |
+| `a8dj-ctl get` / `set mode=phono` | Read / change input mode, ground lifts, lock |
+| `a8dj-ctl watch` | Follow control changes live (front-panel switch) |
+| `a8dj-ctl midiloop` | MIDI loopback test (cable MIDI OUT to IN) |
+| `a8dj-ctl name ["NAME"]` | Show or set the device name (per serial number; `--default` for all) |
+| `a8dj-loopback --out 1 --in 5` | Measure latency and dropouts through a cable |
+| `bash scripts/set-latency.sh low\|fast\|mid\|safe\|show` | Latency profile (`/Users/Shared/audio8dj.conf`) |
+
+```sh
+a8dj-ctl set mode=phono lock=1   # phono on both decks, lock the front-panel switch
+a8dj-ctl name "A8 Live"          # name this device; MIDI ports become "A8 Live MIDI In/Out"
+```
+
+All commands and options: [docs/cli.md](docs/cli.md).
 
 ## Build from source
 

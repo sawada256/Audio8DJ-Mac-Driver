@@ -19,17 +19,44 @@ Developer ID署名・Apple公証はありません。ダウンロード後のmac
 
 ## 対応機能
 
-<img src="docs/assets/app-menu-item.png" width="360" alt="Menu bar menu"> <img src="docs/assets/app-device.png" width="420" alt="Settings window, Device tab">
-
-アプリの画面（英語）: [docs/app.md](docs/app.md)
-
 - 8入力・8出力、44.1 / 48 / 88.2 / 96 kHz。
 - CoreAudio向けFloat32ストリーム、USB側24bit音声。
 - USB接続に応じたオーディオ装置の追加・除去。
 - MIDI IN / OUT（ログインユーザーの常駐エージェントを使用）。
-- デバイス名はシリアル番号ごとに変更できます（アプリの設定、`a8dj-ctl name "名前"`、または `/Users/Shared/audio8dj.conf` の `name.<シリアル番号>=`）。MIDIポート名も追従します。
-- メニューバーアプリは日本語・英語・ドイツ語に対応（設定 → アプリ → 言語、既定はmacOSの言語）。日本語訳は機械翻訳のため、改善のご提案を歓迎します。
 - 必要な機器ファームウェアを内蔵。接続時に機器のRAMへ転送します。
+
+## 使い方
+
+Google ChromeとUA Connectは、インターフェイスの使用中は終了してください。デバイスを保持し、音声を遅らせます。発生するとメニューバーアプリが警告します（[詳細・英語](docs/troubleshooting.md#other-programs-holding-the-device)）。
+
+### アプリ
+
+<img src="docs/assets/app-menu-item.png" width="360" alt="Menu bar menu"> <img src="docs/assets/app-device.png" width="420" alt="Settings window, Device tab">
+
+- **メニューバー:** 灰色 = 未接続、緑 = 接続中、黄 = 直近10秒の音切れ・再同期、または他のプログラムがデバイスを保持。メニューで入力モードを選びます。
+- **設定:** デバイス名、グラウンドリフト、スイッチのロック、レイテンシー、ループバック測定付きの診断。レイテンシーと名前は、デバイスを使用するアプリがなくなると反映されます。
+- **言語:** 日本語・英語・ドイツ語（設定 → アプリ → 言語、既定はmacOSの言語）。切り替えるとアプリが再起動しますが、オーディオとMIDIは停止しません。日本語訳は機械翻訳のため、改善のご提案を歓迎します。
+
+アプリの全画面（英語）: [docs/app.md](docs/app.md)
+
+### コマンドライン
+
+| コマンド | 内容 |
+|---|---|
+| `a8dj-ctl status` | ドライバーの状態とカウンター、デバイスを保持する他のプログラム |
+| `a8dj-ctl get` / `set mode=phono` | 入力モード・グラウンドリフト・ロックの取得 / 変更 |
+| `a8dj-ctl watch` | 本体スイッチなどの変更をリアルタイム表示 |
+| `a8dj-ctl midiloop` | MIDIループバックテスト（MIDI OUTからINへケーブル接続） |
+| `a8dj-ctl name ["名前"]` | デバイス名の表示・設定（シリアル番号ごと、`--default` で全デバイス） |
+| `a8dj-loopback --out 1 --in 5` | ケーブル経由でレイテンシーと音切れを測定 |
+| `bash scripts/set-latency.sh low\|fast\|mid\|safe\|show` | レイテンシープロファイル（`/Users/Shared/audio8dj.conf`） |
+
+```sh
+a8dj-ctl set mode=phono lock=1   # 両デッキをPhonoにし、本体スイッチをロック
+a8dj-ctl name "A8 Live"          # デバイス名を設定。MIDIポートは "A8 Live MIDI In/Out" になります
+```
+
+全コマンドとオプション（英語）: [docs/cli.md](docs/cli.md)
 
 ## 動作条件と制約
 
@@ -54,6 +81,7 @@ make release  # dist/ にZIP・pkg・チェックサムを生成し検査
 - [導入・更新・削除 / Installation](docs/installation.md)
 - [MIDI常駐・バックグラウンド・録音許可 / Permissions](docs/permissions.md)
 - [メニューバーアプリ / Menu bar app](docs/app.md)
+- [コマンドライン / Command line](docs/cli.md)
 - [トラブルシューティング / Troubleshooting](docs/troubleshooting.md)
 - [動作条件・既知の制約 / Compatibility](docs/compatibility.md)
 - [構成・開発 / Development](docs/development.md)

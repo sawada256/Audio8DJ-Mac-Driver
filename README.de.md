@@ -1,6 +1,6 @@
 # hn Audio 8 DJ
 
-[English](README.md) · [Japanese (upstream original)](README.ja.md) · [Hardware-Test](docs/hardware-test.de.md)
+[English](README.md) · [Japanese (upstream original)](README.ja.md) · [App](docs/app.md) · [Kommandozeile](docs/cli.md) · [Hardware-Test](docs/hardware-test.de.md)
 
 Inoffizieller Audio- und MIDI-Treiber für das Native Instruments **Audio 8 DJ** auf macOS 11 Big Sur bis zum aktuellen macOS, für Intel und Apple Silicon. Gedacht für DJing mit Traktor (Timecode-Vinyl/DVS) und Producing (Traktor, Bitwig, Ableton …). Kein offizielles Produkt von Native Instruments.
 
@@ -52,17 +52,36 @@ Deinstallation: `sudo bash '/Library/Application Support/hnAudio8DJ/manage.sh' u
 
 ## Bedienung
 
+Beende Google Chrome und UA Connect, während du mit dem Interface arbeitest. Sie halten das Gerät offen und verzögern dessen Audio. Die Menüleisten-App warnt, wenn das passiert ([Details, englisch](docs/troubleshooting.md#other-programs-holding-the-device)).
+
+### App
+
 <img src="docs/assets/app-menu-item.png" width="360" alt="Menu bar menu"> <img src="docs/assets/app-device.png" width="420" alt="Settings window, Device tab">
+
+- **Menüleiste:** Der Punkt zeigt den Zustand: grau = nicht verbunden, grün = verbunden, gelb = Aussetzer oder Resyncs in den letzten 10 s oder ein anderes Programm hält das Gerät. Im Menü wählst du den Eingangsmodus.
+- **Einstellungen:** Gerätename, Ground Lift, Sperre, Latenz und Diagnose mit Loopback-Messung. Latenzwerte und Name greifen, sobald keine App mehr das Gerät nutzt. Samplerate und Puffergröße stellt die DAW ein.
+- **Sprache:** Englisch, Deutsch oder Japanisch, unter Einstellungen → App → Sprache. Standard ist die Sprache von macOS, sonst Englisch. Beim Umschalten startet die App neu, Audio und MIDI laufen weiter.
 
 Alle Ansichten (englisch): [docs/app.md](docs/app.md).
 
-- **Menüleiste:** Der Punkt zeigt den Zustand: grau = nicht verbunden, grün = verbunden, gelb = Aussetzer oder Resyncs in den letzten 10 s. Im Menü wählst du den Eingangsmodus.
-- **Einstellungen:** Hier stellst du Ground Lift, Sperre und Latenz ein. Latenzwerte greifen, sobald keine App mehr das Gerät nutzt. Samplerate und Puffergröße stellt die DAW ein.
-- **Sprache der App:** Englisch, Deutsch oder Japanisch, unter Einstellungen → App → Sprache. Standard ist die Sprache von macOS, sonst Englisch. Beim Umschalten startet die App neu, Audio und MIDI laufen weiter.
-- **Terminal:** `a8dj-ctl status | get | set mode=phono | watch | midiloop`, siehe `a8dj-ctl` ohne Argumente.
-- **Gerätename:** in den Einstellungen, oder `a8dj-ctl name "A8 Live"` für das angeschlossene Gerät und `a8dj-ctl name --default "Studio"` für alle anderen. Gespeichert wird das als `name.<Seriennummer>=` und `name=` in `/Users/Shared/audio8dj.conf`. Die MIDI-Ports heißen dann „<Name> MIDI In/Out“. Der Name greift, sobald keine App das Gerät nutzt. Manche Apps zeigen ihn erst nach einem Neustart und fragen einmal nach, welches Gerät gemeint ist.
-- **Aussetzer:** Google Chrome und UA Connect beenden. Sie halten das Gerät offen und verzögern dessen Audio. Die Menüleisten-App warnt, wenn das passiert ([Details, englisch](docs/troubleshooting.md#other-programs-holding-the-device)).
-- **Latenzprofile:** `bash scripts/set-latency.sh low|fast|mid|safe|show`. Die Werte stehen in `/Users/Shared/audio8dj.conf`.
+### Kommandozeile
+
+| Befehl | Wirkung |
+|---|---|
+| `a8dj-ctl status` | Status und Zähler des Treibers, andere Programme am Gerät |
+| `a8dj-ctl get` / `set mode=phono` | Eingangsmodus, Ground Lift und Sperre lesen oder ändern |
+| `a8dj-ctl watch` | Änderungen live verfolgen (Schalter am Gerät) |
+| `a8dj-ctl midiloop` | MIDI-Loopback-Test (Kabel von MIDI OUT nach IN) |
+| `a8dj-ctl name ["NAME"]` | Gerätenamen zeigen oder setzen (pro Seriennummer; `--default` für alle) |
+| `a8dj-loopback --out 1 --in 5` | Latenz und Aussetzer über ein Kabel messen |
+| `bash scripts/set-latency.sh low\|fast\|mid\|safe\|show` | Latenzprofil (`/Users/Shared/audio8dj.conf`) |
+
+```sh
+a8dj-ctl set mode=phono lock=1   # Phono auf beiden Decks, Schalter am Gerät sperren
+a8dj-ctl name "A8 Live"          # Gerät benennen; MIDI-Ports heißen dann "A8 Live MIDI In/Out"
+```
+
+Alle Befehle und Optionen (englisch): [docs/cli.md](docs/cli.md).
 
 ## Aus dem Quellcode bauen
 
