@@ -65,6 +65,9 @@ with tempfile.TemporaryDirectory(prefix='a8dj-package-test-') as tmp:
         'usr/local/bin/a8dj-loopback',
         'Applications/hn Audio 8 DJ.app/Contents/Info.plist',
         'Applications/hn Audio 8 DJ.app/Contents/MacOS/hnAudio8DJ',
+        'Applications/hn Audio 8 DJ.app/Contents/Resources/en.lproj/Localizable.strings',
+        'Applications/hn Audio 8 DJ.app/Contents/Resources/de.lproj/Localizable.strings',
+        'Applications/hn Audio 8 DJ.app/Contents/Resources/ja.lproj/Localizable.strings',
         'Applications/hn Audio 8 DJ.app/Contents/_CodeSignature/CodeResources',
     }
     assert set(files(payload)) == expected
