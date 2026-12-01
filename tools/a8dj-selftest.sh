@@ -8,6 +8,7 @@
 # and programs that open USB devices (Chrome, UA Connect): they cause dropouts.
 #
 # Usage: bash tools/a8dj-selftest.sh [seconds per route, default 20]
+# No -e: failing checks are counted and reported, not fatal.
 set -u
 SECONDS_PER_ROUTE=${1:-20}
 CTL=${A8DJ_CTL:-a8dj-ctl}

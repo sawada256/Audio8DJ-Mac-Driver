@@ -1,4 +1,9 @@
 #!/bin/bash
+# Removes hn Audio 8 DJ through manage.sh: the installed copy if present,
+# otherwise the one in the extracted release ZIP. Asks for the admin password.
+#
+# Usage: bash uninstall.command [--dry-run]
+#   --dry-run  shows what would be removed; needs no sudo
 set -euo pipefail
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 cd "$(dirname "$0")"

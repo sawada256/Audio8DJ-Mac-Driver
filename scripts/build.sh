@@ -1,4 +1,8 @@
 #!/bin/bash
+# Builds the driver, the command line tools and the menu bar app into build/.
+# Universal (arm64 + x86_64), ad-hoc signed, macOS 11 or later.
+#
+# Usage: bash scripts/build.sh   (or make build, which also packages)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 sh plugin/build.sh

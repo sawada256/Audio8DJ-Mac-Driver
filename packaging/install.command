@@ -1,4 +1,10 @@
 #!/bin/bash
+# Installs hn Audio 8 DJ from the extracted release ZIP: checks the checksums
+# and signatures, offers to remove other Audio 8 DJ drivers, copies the payload
+# and lets manage.sh activate driver and MIDI agent. Asks for the admin password.
+#
+# Usage: bash install.command [--dry-run]
+#   --dry-run  checks the files and shows what would change; needs no sudo
 set -euo pipefail
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 cd "$(dirname "$0")"

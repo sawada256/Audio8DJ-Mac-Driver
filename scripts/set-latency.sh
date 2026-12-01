@@ -6,7 +6,7 @@
 # The driver re-reads the profile whenever no app is using the device, so a
 # change applies as soon as playback and recording stop -- no coreaudiod
 # restart. --restart forces one (needed only for drivers older than that).
-set -e
+set -euo pipefail
 
 CONF=/Users/Shared/audio8dj.conf
 

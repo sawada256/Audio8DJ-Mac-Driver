@@ -22,6 +22,7 @@
 #
 # If you hear a click and nothing here moves, the glitch is not in the data
 # path at all and the next place to look is analog.
+# No -e: a missing status file or a failed read must not end the watch.
 set -u
 
 STATUS=/tmp/a8dj-status.txt

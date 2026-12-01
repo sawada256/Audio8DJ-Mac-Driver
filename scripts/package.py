@@ -21,10 +21,12 @@ IDENTIFIER = 'de.hn-worx.a8dj.installer'
 
 
 def run(*args):
+    """Run a command in the repository root; raise if it fails."""
     subprocess.run([str(a) for a in args], check=True, cwd=ROOT)
 
 
 def copy(source, target):
+    """Copy a file or a directory tree, creating parent directories."""
     target.parent.mkdir(parents=True, exist_ok=True)
     if source.is_dir():
         shutil.copytree(source, target, ignore=shutil.ignore_patterns(".DS_Store", "__MACOSX"))
@@ -33,10 +35,12 @@ def copy(source, target):
 
 
 def sha(path):
+    """Return the SHA-256 hex digest of a file."""
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def main():
+    """Stage the payload from build/, then write the ZIP, the pkg and their checksums to dist/."""
     bundle = BUILD / 'hnAudio8DJ.driver'
     midi = BUILD / 'bin/a8dj-midid'
     tools = [BUILD / 'bin/a8dj-ctl', BUILD / 'bin/a8dj-loopback']

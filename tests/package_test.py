@@ -13,6 +13,7 @@ NAME = f'hnAudio8DJ-{VERSION}'
 
 
 def run(*args, cwd=None, ok=True):
+    """Run a command; with ok=False it must fail. Returns the CompletedProcess."""
     result = subprocess.run([str(a) for a in args], cwd=cwd, capture_output=True, text=True)
     if ok and result.returncode:
         raise AssertionError(result.stdout + result.stderr)
@@ -22,6 +23,7 @@ def run(*args, cwd=None, ok=True):
 
 
 def files(base):
+    """Map every file below base to its SHA-256, keyed by relative path."""
     return {p.relative_to(base).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
             for p in base.rglob('*') if p.is_file()}
 

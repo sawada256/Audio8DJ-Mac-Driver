@@ -4,8 +4,10 @@ PKG = dist/hnAudio8DJ-$(shell cat VERSION)-unsigned.pkg
 build:
 	bash scripts/build.sh
 	python3 scripts/package.py
+# Unit and script tests; binaries go to build/tests.
 test:
 	$(MAKE) -C tests test
+# Tests, build, then checks the pkg and ZIP.
 release: test build
 	python3 tests/package_test.py
 # Installs the pkg from the last build; builds nothing (asks for the admin password).
