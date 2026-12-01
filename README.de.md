@@ -52,6 +52,10 @@ Deinstallation: `sudo bash '/Library/Application Support/hnAudio8DJ/manage.sh' u
 
 ## Bedienung
 
+<img src="docs/assets/app-menu-item.png" width="360" alt="Menu bar menu"> <img src="docs/assets/app-device.png" width="420" alt="Settings window, Device tab">
+
+Alle Ansichten (englisch): [docs/app.md](docs/app.md).
+
 - **Menüleiste:** Der Punkt zeigt den Zustand: grau = nicht verbunden, grün = verbunden, gelb = Aussetzer oder Resyncs in den letzten 10 s. Im Menü wählst du den Eingangsmodus.
 - **Einstellungen:** Hier stellst du Ground Lift, Sperre und Latenz ein. Latenzwerte greifen, sobald keine App mehr das Gerät nutzt. Samplerate und Puffergröße stellt die DAW ein.
 - **Sprache der App:** Englisch, Deutsch oder Japanisch, unter Einstellungen → App → Sprache. Standard ist die Sprache von macOS, sonst Englisch. Beim Umschalten startet die App neu, Audio und MIDI laufen weiter.

@@ -19,6 +19,10 @@ Developer ID署名・Apple公証はありません。ダウンロード後のmac
 
 ## 対応機能
 
+<img src="docs/assets/app-menu-item.png" width="360" alt="Menu bar menu"> <img src="docs/assets/app-device.png" width="420" alt="Settings window, Device tab">
+
+アプリの画面（英語）: [docs/app.md](docs/app.md)
+
 - 8入力・8出力、44.1 / 48 / 88.2 / 96 kHz。
 - CoreAudio向けFloat32ストリーム、USB側24bit音声。
 - USB接続に応じたオーディオ装置の追加・除去。
@@ -49,6 +53,7 @@ make release  # dist/ にZIP・pkg・チェックサムを生成し検査
 
 - [導入・更新・削除 / Installation](docs/installation.md)
 - [MIDI常駐・バックグラウンド・録音許可 / Permissions](docs/permissions.md)
+- [メニューバーアプリ / Menu bar app](docs/app.md)
 - [トラブルシューティング / Troubleshooting](docs/troubleshooting.md)
 - [動作条件・既知の制約 / Compatibility](docs/compatibility.md)
 - [構成・開発 / Development](docs/development.md)

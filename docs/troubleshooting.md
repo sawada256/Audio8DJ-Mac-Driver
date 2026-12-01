@@ -14,9 +14,14 @@
 
 ## Other programs holding the device
 
-Some programs keep a USB connection open to every attached device. Their requests delay the driver's isochronous audio packets, which shows up as resyncs ("isochronous I/O request for distant past" in `/tmp/a8dj-events.log`) and audible dropouts. The driver cannot prevent this; it can only report it.
+Some programs keep a USB connection open to every attached device. Their requests delay the driver's isochronous audio packets, which shows up as resyncs ("isochronous I/O request for distant past" in `/tmp/a8dj-events.log`) and audible dropouts. The driver cannot prevent this; it can only report it. In the event log (Settings → Diagnostics → Open event log) it looks like this:
 
-- **How to see it:** `a8dj-ctl status` lists them under `foreignClients`. The menu bar dot turns yellow and the menu shows e.g. "⚠︎ Google Chrome greift auf das Gerät zu". `make hwtest` refuses to run while one is present.
+<img src="assets/log-window.png" width="560" alt="Event log full of resync lines">
+
+- **How to see it:** `a8dj-ctl status` lists them under `foreignClients`. The menu bar dot turns yellow and the menu shows e.g. "⚠︎ Google Chrome is accessing the device (dropouts possible)":
+
+  <img src="assets/app-menu-warning.png" width="500" alt="Menu with a warning that Google Chrome is accessing the device">
+ `make hwtest` refuses to run while one is present.
 - **Known programs:** Google Chrome (its USB service enumerates devices, even without a site using WebUSB) and UA Connect.
 - **Measured** on an M3 Pro / macOS 15, 5 minutes per run: with Chrome running, every latency profile resynced and dropped out, upstream's original driver too; with Chrome and UA Connect quit, `low` and `mid` ran without a single resync.
 - **What to do:** quit these programs while working with the interface, for live sets and recording in any case.
