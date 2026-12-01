@@ -47,7 +47,7 @@ Uninstall: `sudo bash '/Library/Application Support/hnAudio8DJ/manage.sh' uninst
 
 - **Menu bar:** gray = not connected, green = connected, yellow = dropouts/resyncs in the last 10 s. Choose the input mode from the menu.
 - **Settings:** ground lifts, lock, latency. Latency values apply once no app uses the device; sample rate and buffer size are set in the DAW.
-- **App language:** English, German or Japanese (Settings → General → Language; default follows macOS, English otherwise). Switching restarts the app; audio and MIDI keep running.
+- **App language:** English, German or Japanese (Settings → App → Language; default follows macOS, English otherwise). Switching restarts the app; audio and MIDI keep running.
 - **Terminal:** `a8dj-ctl status | get | set mode=phono | watch | midiloop`.
 - **Device name:** in Settings, or `a8dj-ctl name "A8 Live"` for the connected device and `a8dj-ctl name --default "Studio"` for all others. Stored as `name.<serial>=` and `name=` in `/Users/Shared/audio8dj.conf`; the MIDI ports become "<name> MIDI In/Out". Applies once no app uses the device. Some apps show the new name only after a restart and may ask you to select the device again once.
 - **Dropouts:** quit Google Chrome and UA Connect; they hold the device and delay its audio. The menu bar app warns when this happens ([details](docs/troubleshooting.md#other-programs-holding-the-device)).

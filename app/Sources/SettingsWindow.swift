@@ -98,15 +98,10 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
             && status["streaming"] as? Bool != true
     }
 
-    /// Creates the window with its sections: inputs, latency, diagnostics, login item.
+    /// Creates the window with two tabs: "Device" (name, inputs, latency,
+    /// diagnostics) and "App" (language, login item).
     private func build() {
-        let stack = NSStackView()
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 8
-        stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
-
-        stack.addArrangedSubview(heading(L("Device")))
+        let stack = column()
         nameField.widthAnchor.constraint(equalToConstant: 200).isActive = true
         nameSave.target = self
         nameSave.action = #selector(saveName)
@@ -160,24 +155,56 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
         scroll.widthAnchor.constraint(equalToConstant: 520).isActive = true
         stack.addArrangedSubview(scroll)
 
-        stack.addArrangedSubview(heading(L("General")))
+        let app = column()
         language.addItems(withTitles: AppLanguage.allCases.map(\.title))
         language.selectItem(at: AppLanguage.allCases.firstIndex(of: AppLanguage.current) ?? 0)
         language.target = self
         language.action = #selector(selectLanguage)
-        stack.addArrangedSubview(row(L("Language"), language))
-        stack.addArrangedSubview(note(L("The app restarts to switch the language. Audio and MIDI keep running.")))
+        app.addArrangedSubview(row(L("Language"), language))
+        app.addArrangedSubview(note(L("The app restarts to switch the language. Audio and MIDI keep running.")))
         loginCheck.target = self
         loginCheck.action = #selector(toggleLogin)
         loginCheck.state = FileManager.default.fileExists(atPath: Self.agentPath) ? .on : .off
-        stack.addArrangedSubview(loginCheck)
+        app.addArrangedSubview(loginCheck)
 
-        let window = NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        let tabs = NSTabView()
+        for (label, column) in [(L("Device"), stack), (L("App"), app)] {
+            let container = NSView()
+            column.translatesAutoresizingMaskIntoConstraints = false
+            container.addSubview(column)
+            NSLayoutConstraint.activate([column.topAnchor.constraint(equalTo: container.topAnchor),
+                                         column.leadingAnchor.constraint(equalTo: container.leadingAnchor)])
+            let item = NSTabViewItem(identifier: label)
+            item.label = label
+            item.view = container
+            tabs.addTabViewItem(item)
+        }
+        // Size the tabs for the larger page, so switching tabs never resizes the window.
+        let pages = [stack.fittingSize, app.fittingSize]
+        let content = NSSize(width: pages.map(\.width).max() ?? 0, height: pages.map(\.height).max() ?? 0)
+        tabs.frame = NSRect(origin: .zero, size: content)
+        let chrome = NSSize(width: tabs.frame.width - tabs.contentRect.width,
+                            height: tabs.frame.height - tabs.contentRect.height)
+        tabs.setFrameSize(NSSize(width: content.width + chrome.width, height: content.height + chrome.height))
+
+        let window = NSWindow(contentRect: tabs.frame, styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.title = "hn Audio 8 DJ"
-        window.contentView = stack
+        window.contentView = tabs
         window.isReleasedWhenClosed = false
         window.center()
         self.window = window
+    }
+
+    /// Creates a vertical, left-aligned page for one tab.
+    ///
+    /// - Returns: The empty stack.
+    private func column() -> NSStackView {
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 8
+        stack.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 16, right: 16)
+        return stack
     }
 
     /// Creates a bold section heading.
