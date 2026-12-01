@@ -54,6 +54,7 @@ Deinstallation: `sudo bash '/Library/Application Support/hnAudio8DJ/manage.sh' u
 
 - **Menüleiste:** Der Punkt zeigt den Zustand: grau = nicht verbunden, grün = verbunden, gelb = Aussetzer oder Resyncs in den letzten 10 s. Im Menü wählst du den Eingangsmodus.
 - **Einstellungen:** Hier stellst du Ground Lift, Sperre und Latenz ein. Latenzwerte greifen, sobald keine App mehr das Gerät nutzt. Samplerate und Puffergröße stellt die DAW ein.
+- **Sprache der App:** Englisch, Deutsch oder Japanisch, unter Einstellungen → Allgemein → Sprache. Standard ist die Sprache von macOS, sonst Englisch. Beim Umschalten startet die App neu, Audio und MIDI laufen weiter.
 - **Terminal:** `a8dj-ctl status | get | set mode=phono | watch | midiloop`, siehe `a8dj-ctl` ohne Argumente.
 - **Gerätename:** in den Einstellungen, oder `a8dj-ctl name "A8 Live"` für das angeschlossene Gerät und `a8dj-ctl name --default "Studio"` für alle anderen. Gespeichert wird das als `name.<Seriennummer>=` und `name=` in `/Users/Shared/audio8dj.conf`. Die MIDI-Ports heißen dann „<Name> MIDI In/Out“. Der Name greift, sobald keine App das Gerät nutzt. Manche Apps zeigen ihn erst nach einem Neustart und fragen einmal nach, welches Gerät gemeint ist.
 - **Aussetzer:** Google Chrome und UA Connect beenden. Sie halten das Gerät offen und verzögern dessen Audio. Die Menüleisten-App warnt, wenn das passiert ([Details, englisch](docs/troubleshooting.md#other-programs-holding-the-device)).

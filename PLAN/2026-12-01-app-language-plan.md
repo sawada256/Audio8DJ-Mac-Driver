@@ -1,6 +1,6 @@
 # Plan: App-Sprache einstellbar (DE/EN/JA)
 
-Stand: 2026-12-01, Branch `hn/0.3.0`. Noch nicht freigegeben. Umsetzung per TDD, ein Commit pro Schritt, danach `make test`, `make release`.
+Stand: 2026-12-01, Branch `hn/0.3.0`. Umgesetzt, Test der App auf dem Gerät offen. Umsetzung per TDD, ein Commit pro Schritt, danach `make test`, `make release`.
 
 ## Ziel
 

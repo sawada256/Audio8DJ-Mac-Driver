@@ -4,6 +4,7 @@
 
 - Device name configurable per device by USB serial number: `name=` and `name.<serial>=` in `/Users/Shared/audio8dj.conf`, `a8dj-ctl name`, name field in the app settings. Applies between sessions; the status reports `name` and `serial`.
 - MIDI ports are named after the device and have fixed unique IDs; `a8dj-ctl midiloop` finds them by ID.
+- Menu bar app in English, German and Japanese (Japanese needs review by a native speaker); language menu in the settings, default follows macOS with English as fallback.
 
 ## [0.2.0] - hn Audio 8 DJ fork
 
