@@ -28,6 +28,7 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include "midi_ports.h"
 
 #define kDeviceUID           "hnAudio8DJ:0"
 #define kA8DJPropertyControl 'hnCT'
@@ -278,40 +279,32 @@ static void MidiRead(const MIDIPacketList *list, void *ref, void *src)
 }
 
 /**
- * Finds a CoreMIDI source or destination by its exact name.
+ * Finds a port of a8dj-midid by its fixed unique ID (midi_ports.h), so the
+ * lookup works whatever the device is named.
  *
- * @param source Non-zero searches sources, zero searches destinations.
- * @param name   Endpoint name to match.
- * @return The endpoint, or 0 if none has that name.
+ * @param uniqueID A8DJ_MIDI_IN_UNIQUE_ID or A8DJ_MIDI_OUT_UNIQUE_ID.
+ * @return The endpoint, or 0 if no such port exists.
  */
-static MIDIEndpointRef FindEndpoint(int source, const char *name)
+static MIDIEndpointRef FindEndpoint(MIDIUniqueID uniqueID)
 {
-    ItemCount n = source ? MIDIGetNumberOfSources() : MIDIGetNumberOfDestinations();
-    for (ItemCount i = 0; i < n; i++) {
-        MIDIEndpointRef e = source ? MIDIGetSource(i) : MIDIGetDestination(i);
-        CFStringRef s = NULL;
-        char buf[128] = "";
-        if (MIDIObjectGetStringProperty(e, kMIDIPropertyName, &s) == noErr && s) {
-            CFStringGetCString(s, buf, sizeof(buf), kCFStringEncodingUTF8);
-            CFRelease(s);
-        }
-        if (strcmp(buf, name) == 0) return e;
-    }
-    return 0;
+    MIDIObjectRef object = 0;
+    MIDIObjectType type;
+    if (MIDIObjectFindByUniqueID(uniqueID, &object, &type) != noErr) return 0;
+    return (MIDIEndpointRef)object;
 }
 
 /**
  * MIDI loopback test: ten note-ons out, counts how many come back through the cable.
  *
- * Sends through the "hn Audio 8 DJ MIDI Out" port of a8dj-midid 50 ms apart,
- * then waits 300 ms for stragglers on "hn Audio 8 DJ MIDI In".
+ * Sends through the "MIDI Out" port of a8dj-midid 50 ms apart, then waits
+ * 300 ms for stragglers on its "MIDI In" port.
  *
  * @return 0 if all ten notes came back, 1 otherwise or if the ports are missing.
  */
 static int MidiLoop(void)
 {
-    MIDIEndpointRef in = FindEndpoint(1, "hn Audio 8 DJ MIDI In");
-    MIDIEndpointRef out = FindEndpoint(0, "hn Audio 8 DJ MIDI Out");
+    MIDIEndpointRef in = FindEndpoint(A8DJ_MIDI_IN_UNIQUE_ID);
+    MIDIEndpointRef out = FindEndpoint(A8DJ_MIDI_OUT_UNIQUE_ID);
     if (!in || !out) { fprintf(stderr, "MIDI ports not found (is a8dj-midid running?)\n"); return 1; }
     MIDIClientRef client;
     MIDIPortRef inPort, outPort;
