@@ -12,6 +12,10 @@
  *   a8dj-ctl watch
  *   a8dj-ctl midiloop      (MIDI OUT cabled to MIDI IN, no audio app needed)
  *   a8dj-ctl usb           (interfaces/endpoints per alt setting; read-only, no open)
+ *   a8dj-ctl name                     (show the device name and serial number)
+ *   a8dj-ctl name "A8 Live"           (name the connected device, by serial number)
+ *   a8dj-ctl name --default "Studio"  (name for devices without their own name)
+ *   An empty name removes the line. The config file is A8DJ_CONF if set (tests).
  *
  * Exit codes: 0 success, 1 runtime failure (device, property or USB access),
  * 2 usage error.
@@ -22,6 +26,11 @@
 #include <IOKit/IOCFPlugIn.h>
 #include <IOKit/usb/IOUSBLib.h>
 #include <dispatch/dispatch.h>
+#include <errno.h>
+#include <limits.h>
+#include <fcntl.h>
+#include <libgen.h>
+#include <sys/stat.h>
 #include <mach/mach_time.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,6 +38,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "midi_ports.h"
+#include "device_name_inc.h"
 
 #define kDeviceUID           "hnAudio8DJ:0"
 #define kA8DJPropertyControl 'hnCT'
@@ -385,6 +395,130 @@ static int UsbDescriptors(void)
 }
 
 /**
+ * The config file the driver reads: the first existing of its two paths
+ * (usb_engine.c kConfigPaths), else the editable one. A8DJ_CONF overrides it.
+ *
+ * @return File path.
+ */
+static const char *ConfigPath(void)
+{
+    const char *path = getenv("A8DJ_CONF");
+    if (path && path[0]) return path;
+    struct stat info;
+    if (stat("/Users/Shared/audio8dj.conf", &info) != 0 &&
+        stat("/Library/Preferences/com.sawada.audio8dj.conf", &info) == 0)
+        return "/Library/Preferences/com.sawada.audio8dj.conf";
+    return "/Users/Shared/audio8dj.conf";
+}
+
+/**
+ * Sets one name line in the config file, keeping all other lines and the
+ * file mode. Writes a temporary file next to it and renames it over, so the
+ * driver never reads a half-written file.
+ *
+ * @param key  "name" or "name.<serial>".
+ * @param name New name, "" to remove the line.
+ * @return 0 on success, 1 on a file error.
+ */
+static int WriteName(const char *key, const char *name)
+{
+    const char *path = ConfigPath();
+    static char text[16384], out[sizeof(text) + 256];
+    mode_t mode = 0644;
+    FILE *f = fopen(path, "r");
+    if (f) {
+        struct stat info;
+        if (fstat(fileno(f), &info) == 0) mode = info.st_mode & 07777;
+        size_t n = fread(text, 1, sizeof(text) - 1, f);
+        int full = !feof(f);
+        text[n] = 0;
+        fclose(f);
+        if (full) { fprintf(stderr, "%s: too large\n", path); return 1; }
+    } else if (errno != ENOENT) {
+        perror(path);
+        return 1;
+    }
+    if (A8DJ_RenderName(text, key, name, out, sizeof(out)) != 0) {
+        fprintf(stderr, "%s: too large\n", path);
+        return 1;
+    }
+    char dir[PATH_MAX], tmp[PATH_MAX];
+    snprintf(dir, sizeof(dir), "%s", path);
+    snprintf(tmp, sizeof(tmp), "%s/.audio8dj.conf.XXXXXX", dirname(dir));
+    int fd = mkstemp(tmp);
+    if (fd < 0) { perror(tmp); return 1; }
+    size_t len = strlen(out);
+    int ok = fchmod(fd, mode) == 0 && write(fd, out, len) == (ssize_t)len;
+    ok = close(fd) == 0 && ok;
+    if (!ok || rename(tmp, path) != 0) {
+        perror(path);
+        unlink(tmp);
+        return 1;
+    }
+    return 0;
+}
+
+/**
+ * Copies a string entry of a dictionary.
+ *
+ * @param d    Dictionary.
+ * @param key  Entry key.
+ * @param buf  Receives the string, "" if missing.
+ * @param size Size of buf.
+ */
+static void DictString(CFDictionaryRef d, CFStringRef key, char *buf, size_t size)
+{
+    CFTypeRef v = d ? CFDictionaryGetValue(d, key) : NULL;
+    buf[0] = 0;
+    if (v && CFGetTypeID(v) == CFStringGetTypeID())
+        CFStringGetCString(v, buf, (CFIndex)size, kCFStringEncodingUTF8);
+}
+
+static int Usage(void);
+
+/**
+ * "name" subcommand: shows or sets the device name.
+ *
+ * @param argc Arguments after "name".
+ * @param argv Nothing, a name, or "--default" and a name.
+ * @return 0 on success, 1 on a device or file error, 2 for a usage error.
+ */
+static int Name(int argc, char **argv)
+{
+    if (argc == 2 && strcmp(argv[0], "--default") == 0) {
+        if (WriteName("name", argv[1])) return 1;
+        printf("default name %s\n", argv[1][0] ? argv[1] : "removed");
+        return 0;
+    }
+    if (argc > 1 || (argc == 1 && strncmp(argv[0], "--", 2) == 0)) return Usage();
+    AudioObjectID dev = FindDevice();
+    CFDictionaryRef status = dev == kAudioObjectUnknown ? NULL : CopyDict(dev, kA8DJPropertyStatus);
+    if (!status) {
+        fprintf(stderr, "%s not found in CoreAudio (driver installed?)\n", kDeviceUID);
+        return 1;
+    }
+    char name[A8DJ_NAME_MAX], serial[64];
+    DictString(status, CFSTR("name"), name, sizeof(name));
+    DictString(status, CFSTR("serial"), serial, sizeof(serial));
+    CFBooleanRef connected = CFDictionaryGetValue(status, CFSTR("connected"));
+    int present = connected && CFGetTypeID(connected) == CFBooleanGetTypeID() && CFBooleanGetValue(connected);
+    CFRelease(status);
+    if (argc == 0) {
+        printf("name    %s\nserial  %s\n", name, serial[0] ? serial : "-");
+        return 0;
+    }
+    if (!present || !serial[0]) {
+        fprintf(stderr, "no device connected: connect it, or use name --default\n");
+        return 1;
+    }
+    char key[96];
+    snprintf(key, sizeof(key), "name.%s", serial);
+    if (WriteName(key, argv[0])) return 1;
+    printf("%s: name %s (applies when no app uses the device)\n", serial, argv[0][0] ? argv[0] : "removed");
+    return 0;
+}
+
+/**
  * Prints the usage text to stderr.
  *
  * @return Always 2 (usage error exit code).
@@ -393,6 +527,7 @@ static int Usage(void)
 {
     fprintf(stderr,
         "usage: a8dj-ctl status | get | raw | watch | midiloop | usb\n"
+        "       a8dj-ctl name [NAME] | name --default NAME\n"
         "       a8dj-ctl set mode=tc-vinyl|tc-cd|phono [liftVinyl=0|1] [liftCdLine=0|1] [liftPhono=0|1] [lock=0|1]\n");
     return 2;
 }
@@ -400,8 +535,8 @@ static int Usage(void)
 /**
  * Dispatches the subcommand.
  *
- * "midiloop" and "usb" run without the CoreAudio device; all other commands
- * need it.
+ * "midiloop", "usb" and "name" look up what they need themselves; all other
+ * commands need the CoreAudio device.
  *
  * @param argc Argument count.
  * @param argv Subcommand and its arguments.
@@ -413,6 +548,7 @@ int main(int argc, char **argv)
     if (argc < 2) return Usage();
     if (strcmp(argv[1], "midiloop") == 0) return MidiLoop();
     if (strcmp(argv[1], "usb") == 0) return UsbDescriptors();
+    if (strcmp(argv[1], "name") == 0) return Name(argc - 2, argv + 2);
     AudioObjectID dev = FindDevice();
     if (dev == kAudioObjectUnknown) {
         fprintf(stderr, "%s not found in CoreAudio (driver installed? device connected?)\n", kDeviceUID);
