@@ -110,7 +110,8 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
         nameField.widthAnchor.constraint(equalToConstant: 200).isActive = true
         nameSave.target = self
         nameSave.action = #selector(saveName)
-        stack.addArrangedSubview(row(L("Name"), NSStackView(views: [nameField, nameSave])))
+        stack.addArrangedSubview(row(L("Name"), nameField))
+        stack.addArrangedSubview(nameSave)
         serialLabel.preferredMaxLayoutWidth = 520
         stack.addArrangedSubview(serialLabel)
 
