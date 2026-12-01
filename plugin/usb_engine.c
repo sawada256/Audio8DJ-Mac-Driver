@@ -1966,7 +1966,7 @@ static void *PrepThread(void *arg)
 //   /Library/Preferences/com.sawada.audio8dj.conf
 //
 // Contents are one key per line:
-//   preset=safe | mid | low | fast   (default without a file: fast)
+//   preset=safe | mid | low | fast   (default without a file: low)
 //   (edits are picked up between sessions; see A8DJ_UsbReloadConfig)
 //   uframes=8|16|24|32     microframes per transfer
 //   nbuf=2|3|4             transfers in flight (raised until >= 3 ms queued)
@@ -2073,10 +2073,11 @@ static void ApplyKey(const char *line)
 
 static void LoadConfig(void)
 {
-    // No file (or no preset line) means the fast profile: this fork is for
-    // live use, where the lowest measured-stable latency is the right default.
-    gUframes = 8; gNbuf = 3; gNbufIn = 3;
-    gInMarginUs = 500; gOutMarginUs = 0;
+    // No file (or no preset line) means the low profile: the fastest one that
+    // ran 5 minutes without a resync on an M3 Pro / macOS 15 (fast resynced
+    // about 100 times in the same run). Remeasure fast after changes there.
+    gUframes = 8; gNbuf = 4; gNbufIn = 4;
+    gInMarginUs = -1; gOutMarginUs = 0;
     gHwLatencyInUs = gHwLatencyOutUs = 0;
     gInNbufKey = -1;
     gLinkAltKey = -1;

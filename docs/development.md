@@ -31,7 +31,7 @@ The per-user MIDI agent creates CoreMIDI ports and exchanges bytes with the HAL 
 
 ## Latency
 
-Use `bash scripts/set-latency.sh fast` (default in this fork), `low`, `mid` or `safe`. The profile is stored in `/Users/Shared/audio8dj.conf` and the driver re-reads it once no app is using the device (no coreaudiod restart; `--restart` forces one). Fall back to low or safe if a busy USB bus causes dropouts. The DAW's buffer size is a separate setting.
+Use `bash scripts/set-latency.sh low` (default in this fork), `fast`, `mid` or `safe`. The profile is stored in `/Users/Shared/audio8dj.conf` and the driver re-reads it once no app is using the device (no coreaudiod restart; `--restart` forces one). Fall back to low or safe if a busy USB bus causes dropouts. The DAW's buffer size is a separate setting.
 
 | Profile | Transfers | | Measured round trip |
 |---|---|---|---|
@@ -41,7 +41,7 @@ Use `bash scripts/set-latency.sh fast` (default in this fork), `low`, `mid` or `
 
 48
 
-Measured through an out 7/8 (headphone jack) to in 7/8 loopback. fast ran 5 minutes, and at 44.1 / 48 / 96 kHz, without a dropout (5.8 ms at 96 kHz, buffer 32). 1 ms × 2 never schedules in time, so the driver keeps at least 3 ms queued. 0.25 ms of input slack left one frame to spare; 0 starved.
+On an M3 Pro / macOS 15 (out 1/2 to in 5/6, buffer 64, 5 minutes, Chrome and UA Connect quit) low ran clean at 9.6 ms, mid at 13.5 ms, while fast resynced about 100 times; with Chrome running every profile, upstream's driver too, dropped out. Upstream measured through an out 7/8 (headphone jack) to in 7/8 loopback: fast ran 5 minutes, and at 44.1 / 48 / 96 kHz, without a dropout (5.8 ms at 96 kHz, buffer 32). 1 ms × 2 never schedules in time, so the driver keeps at least 3 ms queued. 0.25 ms of input slack left one frame to spare; 0 starved.
 
 ### Loopback measurement
 

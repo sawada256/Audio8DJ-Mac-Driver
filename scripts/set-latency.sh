@@ -16,17 +16,17 @@ Usage: bash set-latency.sh [safe|mid|low|fast|show] [--restart]
 
 safe : 2 ms x 4 transfers, largest USB queue, most tolerant
 mid  : 2 ms x 3, intermediate queue
-low  : 1 ms x 4, smaller queue
-fast : 1 ms x 3, 0.5 ms input slack; smallest measured-stable (default)
+low  : 1 ms x 4, smaller queue (default)
+fast : 1 ms x 3, 0.5 ms input slack; resynced on an M3 Pro / macOS 15
 show : show configuration, live status and the event log tail
 
 The profile applies once every app has stopped using the device.
 --restart restarts coreaudiod to apply it at once (all audio stops briefly).
 The DAW buffer size is separate. Go back to low or safe if you hear dropouts.
 
-fast measured (48 kHz, out 7/8 -> in 7/8 loopback): 6.7 ms round trip at a
-32-frame buffer, 6.0 ms at 16, no dropouts in 5 minutes. On a heavily loaded
-Mac low is the safer choice.
+Measured on an M3 Pro / macOS 15 (48 kHz, buffer 64, 5 minutes, Chrome and
+UA Connect quit): low 9.6 ms round trip, no resync; fast 8.2 ms, ~100
+resyncs. Upstream measured fast clean on its Mac (6.7 ms at buffer 32).
 EOF
 }
 
@@ -57,7 +57,7 @@ show)
         echo "config file $CONF:"
         cat "$CONF"
     else
-        echo "no config file: the driver runs its default, fast"
+        echo "no config file: the driver runs its default, low"
     fi
     echo
     echo "live status (/tmp/a8dj-status.txt):"

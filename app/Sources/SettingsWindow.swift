@@ -155,8 +155,8 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
     private func loadLatency() {
         let config = ConfigFile.load().config
         for (key, field) in fields { field.stringValue = config.values[key].map(String.init) ?? "" }
-        // No file at all means the driver runs its default, fast.
-        let name = config.preset ?? (config.values.isEmpty ? "fast" : Self.custom)
+        // No file at all means the driver runs its default, low.
+        let name = config.preset ?? (config.values.isEmpty ? "low" : Self.custom)
         profile.selectItem(withTitle: ConfigFile.presets.contains(name) ? name : Self.custom)
     }
 

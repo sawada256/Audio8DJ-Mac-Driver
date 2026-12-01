@@ -69,7 +69,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         guard let s = driver.status(), s["connected"] as? Bool == true else { return "Audio 8 DJ nicht verbunden" }
         let rate = Double((s["rate"] as? Int) ?? 0) / 1000
         let config = ConfigFile.load().config
-        let profile = config.preset ?? (config.values.isEmpty ? "fast" : "eigene")
+        let profile = config.preset ?? (config.values.isEmpty ? "low" : "eigene")
         let midi = s["midi"] as? Bool == true ? "MIDI aktiv" : "MIDI aus"
         let drops = ["inStarve", "outStarve"].reduce(0) { $0 + ((s[$1] as? Int) ?? 0) }
         return String(format: "Verbunden · %g kHz · %@ · %@ · %d Aussetzer", rate, profile, midi, drops)

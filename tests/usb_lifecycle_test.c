@@ -693,7 +693,7 @@ static void TestStats(void)
     A8DJ_UsbGetStats(&st);
     assert(!st.streaming && st.midi && st.resyncsIn == 5 && st.outStarve == 2);
     assert(st.clockErrMaxUs == 40 && st.midiLost == 1);
-    assert(st.uframes == 8 && st.nbuf == 3 && st.inMarginUs == 500 && st.hwLatencyOutUs == 0);
+    assert(st.uframes == 8 && st.nbuf == 4 && st.inMarginUs == -1 && st.hwLatencyOutUs == 0);   // low
     g.linkUp = 0; g.resyncsIn = 0; g.outStarve = 0; g.clockErrMaxUs = 0; g.midiLost = 0;
 }
 
@@ -837,13 +837,13 @@ static void TestLinkBackoff(void)
 // comments, and only a real "preset=" key selects a preset.
 static void TestConfigComments(void)
 {
-    LoadConfig();                                    // fast
+    LoadConfig();                                    // low
     ApplyPreset("  # preset=safe\n");
     ApplyPreset("notpreset=safe\n");
     ApplyPreset("preset=safest\n");
-    assert(gUframes == 8 && gNbuf == 3 && gInMarginUs == 500);
-    ApplyKey("\t# nbuf=4\n");
-    assert(gNbuf == 3);
+    assert(gUframes == 8 && gNbuf == 4 && gInMarginUs == -1);
+    ApplyKey("\t# nbuf=6\n");
+    assert(gNbuf == 4);
     ApplyPreset("  preset = low\n");
     assert(gUframes == 8 && gNbuf == 4 && gInMarginUs == -1);
     LoadConfig();
@@ -992,10 +992,13 @@ static void TestForeignClients(void)
     SetForeignClients("");
 }
 
-static void TestDefaultIsFast(void)
+static void TestDefaultIsLow(void)
 {
-    // No config file: the engine must come up on the measured fast profile.
+    // No config file: the engine must come up on low, the fastest profile that
+    // ran 5 minutes without a resync on an M3 Pro / macOS 15 (fast did not).
     LoadConfig();
+    assert(gUframes == 8 && gNbuf == 4 && gInMarginUs == -1);
+    ApplyPreset("preset=fast");
     assert(gUframes == 8 && gNbuf == 3 && gInMarginUs == 500);
     // The other presets keep their own one-transfer input slack.
     ApplyPreset("preset=safe");
@@ -1038,7 +1041,7 @@ int main(int argc, char **argv)
     TestConversion();
     TestDiagnostics();
     TestMargins();
-    TestDefaultIsFast();
+    TestDefaultIsLow();
     TestMidiWithoutStreaming();
     TestReadIoDispatch();
     TestControlSetWrites();
@@ -1059,5 +1062,5 @@ int main(int argc, char **argv)
     TestEp1Diagnostics();
     TestHandshakeEnablesAutoMessages();
     TestSwitchDebounce();
-    puts("PASS: startup cancellation, stale/quarantined buffers, MIDI ownership, audio bounds, coherent clock, IN loss/gaps, graded resync and recovery, clock filter, capture past end, conversion, diagnostics, signed margins, idle output, default fast profile, MIDI and control without streaming, link handover");
+    puts("PASS: startup cancellation, stale/quarantined buffers, MIDI ownership, audio bounds, coherent clock, IN loss/gaps, graded resync and recovery, clock filter, capture past end, conversion, diagnostics, signed margins, idle output, default low profile, MIDI and control without streaming, link handover");
 }

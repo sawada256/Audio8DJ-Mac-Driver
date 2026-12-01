@@ -8,7 +8,7 @@ Fork of [sawada256/Audio8DJ-Mac-Driver](https://github.com/sawada256/Audio8DJ-Ma
 
 - **MIDI independent of audio:** MIDI in/out works as soon as the device is plugged in, no audio stream required.
 - **Software input selection:** timecode vinyl, timecode CD/line or phono, ground lift per mode, front-panel switch lock. The last known state is restored on the next connection.
-- **Lowest latency by default:** `fast` profile (1 ms × 3 transfers), measured ~6–7 ms round trip at a 32-frame buffer.
+- **Low latency by default:** `low` profile (1 ms × 4 transfers), measured 9.6 ms round trip at a 64-frame buffer, 5 minutes without a dropout (M3 Pro, macOS 15). `fast` (1 ms × 3) is still available but was not stable there.
 - **Menu bar app** "hn Audio 8 DJ": status and input mode in the menu; a settings window for every individual value (ground lifts, lock, each latency key, diagnostics, loopback measurement).
 - **Universal binaries** (arm64 + x86_64), macOS 11 and later.
 
@@ -29,7 +29,7 @@ Uninstall: `sudo bash '/Library/Application Support/hnAudio8DJ/manage.sh' uninst
 - **Menu bar:** gray = not connected, green = connected, yellow = dropouts/resyncs in the last 10 s. Choose the input mode from the menu.
 - **Settings:** ground lifts, lock, latency. Latency values apply once no app uses the device; sample rate and buffer size are set in the DAW.
 - **Terminal:** `a8dj-ctl status | get | set mode=phono | watch | midiloop`.
-- **Latency profiles:** `bash scripts/set-latency.sh fast|low|mid|safe|show` (`/Users/Shared/audio8dj.conf`).
+- **Latency profiles:** `bash scripts/set-latency.sh low|fast|mid|safe|show` (`/Users/Shared/audio8dj.conf`).
 
 ## Build from source
 

@@ -8,7 +8,7 @@ Fork von [sawada256/Audio8DJ-Mac-Driver](https://github.com/sawada256/Audio8DJ-M
 
 - **MIDI unabhängig von Audio:** MIDI In/Out läuft, sobald das Gerät angesteckt ist. Es muss keine App Audio streamen.
 - **Eingangswahl per Software:** Timecode Vinyl, Timecode CD/Line oder Phono. Dazu Ground Lift pro Modus und eine Sperre für den Schalter am Gerät. Der zuletzt bekannte Zustand wird beim nächsten Anstecken wiederhergestellt.
-- **Niedrigste Latenz als Standard:** Profil `fast` (1 ms × 3 Transfers), gemessen ~6–7 ms Roundtrip bei Puffer 32.
+- **Niedrige Latenz als Standard:** Profil `low` (1 ms × 4 Transfers), gemessen 9,6 ms Roundtrip bei Puffer 64, 5 Minuten ohne Aussetzer (M3 Pro, macOS 15). `fast` (1 ms × 3) gibt es weiter, lief dort aber nicht stabil.
 - **Menüleisten-App** „hn Audio 8 DJ“: Status und Eingangswahl im Menü. Im Einstellungsfenster stehen alle Einzelwerte: Ground Lift, Sperre, jeder Latenz-Parameter, Diagnose, Loopback-Messung.
 - **Universal Binary** (arm64 + x86_64), ab macOS 11.
 
@@ -36,7 +36,7 @@ Deinstallation: `sudo bash '/Library/Application Support/hnAudio8DJ/manage.sh' u
 - **Menüleiste:** Der Punkt zeigt den Zustand: grau = nicht verbunden, grün = verbunden, gelb = Aussetzer oder Resyncs in den letzten 10 s. Im Menü wählst du den Eingangsmodus.
 - **Einstellungen:** Hier stellst du Ground Lift, Sperre und Latenz ein. Latenzwerte greifen, sobald keine App mehr das Gerät nutzt. Samplerate und Puffergröße stellt die DAW ein.
 - **Terminal:** `a8dj-ctl status | get | set mode=phono | watch | midiloop`, siehe `a8dj-ctl` ohne Argumente.
-- **Latenzprofile:** `bash scripts/set-latency.sh fast|low|mid|safe|show`. Die Werte stehen in `/Users/Shared/audio8dj.conf`.
+- **Latenzprofile:** `bash scripts/set-latency.sh low|fast|mid|safe|show`. Die Werte stehen in `/Users/Shared/audio8dj.conf`.
 
 ## Aus dem Quellcode bauen
 
