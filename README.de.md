@@ -59,7 +59,12 @@ Beende Google Chrome und UA Connect, während du mit dem Interface arbeitest. Si
 
 <img src="docs/assets/app-menu-item.png" width="360" alt="Menu bar menu"> <img src="docs/assets/app-device.png" width="420" alt="Settings window, Device tab">
 
-- **Menüleiste:** Der Punkt zeigt den Zustand: <img src="docs/assets/dot-gray.svg" width="12" height="12" alt="grau"> nicht verbunden, <img src="docs/assets/dot-green.svg" width="12" height="12" alt="grün"> verbunden, <img src="docs/assets/dot-yellow.svg" width="12" height="12" alt="gelb"> Aussetzer oder Resyncs in den letzten 10 s oder ein anderes Programm hält das Gerät. Im Menü wählst du den Eingangsmodus.
+- **Menüleiste**
+  - **Status:**
+    - <img src="docs/assets/dot-gray.svg" width="12" height="12" alt="grau"> nicht verbunden
+    - <img src="docs/assets/dot-green.svg" width="12" height="12" alt="grün"> verbunden
+    - <img src="docs/assets/dot-yellow.svg" width="12" height="12" alt="gelb"> Aussetzer oder Resyncs in den letzten 10 s, oder ein anderes Programm hält das Gerät
+  - **Eingangsmodus:** wählst du im Menü.
 - **Einstellungen:** Gerätename, Ground Lift, Sperre, Latenz und Diagnose mit Loopback-Messung. Latenzwerte und Name greifen, sobald keine App mehr das Gerät nutzt. Samplerate und Puffergröße stellt die DAW ein.
 - **Sprache:** Englisch, Deutsch oder Japanisch, unter Einstellungen → App → Sprache. Standard ist die Sprache von macOS, sonst Englisch. Beim Umschalten startet die App neu, Audio und MIDI laufen weiter.
 

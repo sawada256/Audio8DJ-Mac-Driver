@@ -6,7 +6,10 @@ The app "hn Audio 8 DJ" lives in the menu bar. It talks to the driver through it
 
 <img src="assets/app-menu-item.png" width="440" alt="Menu bar menu: status line, input modes, Settings, Quit">
 
-- **Dot:** <img src="assets/dot-gray.svg" width="12" height="12" alt="gray"> not connected, <img src="assets/dot-green.svg" width="12" height="12" alt="green"> connected, <img src="assets/dot-yellow.svg" width="12" height="12" alt="yellow"> dropouts or resyncs in the last 10 s, or another program holds the device.
+- **Status:**
+  - <img src="assets/dot-gray.svg" width="12" height="12" alt="gray"> not connected
+  - <img src="assets/dot-green.svg" width="12" height="12" alt="green"> connected
+  - <img src="assets/dot-yellow.svg" width="12" height="12" alt="yellow"> dropouts or resyncs in the last 10 s, or another program holds the device
 - **Status line:** sample rate, latency profile, MIDI state, dropouts since the stream started.
 - **Input mode:** Timecode Vinyl, Timecode CD / Line or Phono. Disabled until the driver knows the device state.
 

@@ -52,7 +52,12 @@ Quit Google Chrome and UA Connect while working with the interface: they hold th
 
 <img src="docs/assets/app-menu-item.png" width="360" alt="Menu bar menu"> <img src="docs/assets/app-device.png" width="420" alt="Settings window, Device tab">
 
-- **Menu bar:** <img src="docs/assets/dot-gray.svg" width="12" height="12" alt="gray"> not connected, <img src="docs/assets/dot-green.svg" width="12" height="12" alt="green"> connected, <img src="docs/assets/dot-yellow.svg" width="12" height="12" alt="yellow"> dropouts/resyncs in the last 10 s or another program holds the device. Choose the input mode from the menu.
+- **Menu bar**
+  - **Status:**
+    - <img src="docs/assets/dot-gray.svg" width="12" height="12" alt="gray"> not connected
+    - <img src="docs/assets/dot-green.svg" width="12" height="12" alt="green"> connected
+    - <img src="docs/assets/dot-yellow.svg" width="12" height="12" alt="yellow"> dropouts or resyncs in the last 10 s, or another program holds the device
+  - **Input mode:** choose it from the menu.
 - **Settings:** device name, ground lifts, lock, latency, diagnostics with loopback measurement. Latency values and the name apply once no app uses the device; sample rate and buffer size are set in the DAW.
 - **Language:** English, German or Japanese (Settings → App → Language; default follows macOS, English otherwise). Switching restarts the app; audio and MIDI keep running.
 
