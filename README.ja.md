@@ -55,7 +55,7 @@ Google ChromeとUA Connectは、インターフェイスの使用中は終了し
 
 <img src="docs/assets/app-menu-item.png" width="360" alt="Menu bar menu"> <img src="docs/assets/app-device.png" width="420" alt="Settings window, Device tab">
 
-- **メニューバー:** 灰色 = 未接続、緑 = 接続中、黄 = 直近10秒の音切れ・再同期、または他のプログラムがデバイスを保持。メニューで入力モードを選びます。
+- **メニューバー:** <img src="docs/assets/dot-gray.svg" width="12" height="12" alt="灰色"> 未接続、<img src="docs/assets/dot-green.svg" width="12" height="12" alt="緑"> 接続中、<img src="docs/assets/dot-yellow.svg" width="12" height="12" alt="黄"> 直近10秒の音切れ・再同期、または他のプログラムがデバイスを保持。メニューで入力モードを選びます。
 - **設定:** デバイス名、グラウンドリフト、スイッチのロック、レイテンシー、ループバック測定付きの診断。レイテンシーと名前は、デバイスを使用するアプリがなくなると反映されます。
 - **言語:** 日本語・英語・ドイツ語（設定 → アプリ → 言語、既定はmacOSの言語）。切り替えるとアプリが再起動しますが、オーディオとMIDIは停止しません。日本語訳は機械翻訳のため、改善のご提案を歓迎します。
 
