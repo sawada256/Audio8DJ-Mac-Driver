@@ -12,7 +12,20 @@ The I/O buffer size sets the latency Logic reports; the screenshot shows 12.3 ms
 
 ## Outputs and inputs
 
-The driver names its channels after the device's sockets, so Logic lists the pairs as **Out A L/R** to **Out D L/R** and **In A L/R** to **In D L/R**. Settings → Audio → I/O Assignments sets which pair is the stereo output:
+The driver names its channels after the device's sockets. Depending on where you are, Logic shows either these names (for example **Out A L/R** in I/O Assignments) or its own numbering (for example **Output 3-4** on a channel strip, **Input 1-2** on a track):
+
+| Socket | Driver name | Logic numbering |
+|---|---|---|
+| Output A | Out A L/R | Output 1-2 |
+| Output B | Out B L/R | Output 3-4 |
+| Output C | Out C L/R | Output 5-6 |
+| Output D | Out D L/R | Output 7-8 |
+| Input A | In A L/R | Input 1-2 |
+| Input B | In B L/R | Input 3-4 |
+| Input C | In C L/R | Input 5-6 |
+| Input D | In D L/R | Input 7-8 |
+
+Settings → Audio → I/O Assignments sets which pair is the stereo output:
 
 <img src="assets/logicpro-audio-io-settings.jpeg" width="640" alt="Logic Pro I/O assignments listing Out A L/R to Out D L/R">
 
