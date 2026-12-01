@@ -89,6 +89,10 @@ a8dj-ctl name "A8 Live"          # Gerät benennen; MIDI-Ports heißen dann "A8 
 
 Alle Befehle und Optionen (englisch): [docs/cli.md](docs/cli.md).
 
+### DAWs
+
+Einrichtung mit Screenshots (englisch): [Logic Pro](docs/logic-pro.md). Getestete Hard- und Software: [Kompatibilität (englisch)](docs/compatibility.md).
+
 ## Aus dem Quellcode bauen
 
 Xcode Command Line Tools und Python 3:

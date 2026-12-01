@@ -85,6 +85,10 @@ a8dj-ctl name "A8 Live"          # デバイス名を設定。MIDIポートは "
 
 全コマンドとオプション（英語）: [docs/cli.md](docs/cli.md)
 
+### DAW
+
+スクリーンショット付きの設定方法（英語）: [Logic Pro](docs/logic-pro.md)。検証済みの環境（英語）: [互換性](docs/compatibility.md)
+
 ## 動作条件と制約
 
 Universalバイナリ（arm64 + x86_64）、macOS 11以降。すべてのMac・macOS・DAWでの動作を保証するものではありません。検証範囲は [互換性（英語）](docs/compatibility.md) に記載しています。
@@ -117,6 +121,7 @@ make build && make install
 - [MIDI常駐・バックグラウンド・録音許可 / Permissions](docs/permissions.md)
 - [メニューバーアプリ / Menu bar app](docs/app.ja.md)
 - [コマンドライン / Command line](docs/cli.md)
+- [Logic Proでの使用 / Using with Logic Pro](docs/logic-pro.md)
 - [トラブルシューティング / Troubleshooting](docs/troubleshooting.md)
 - [動作条件・既知の制約 / Compatibility](docs/compatibility.md)
 - [構成・開発 / Development](docs/development.md)
