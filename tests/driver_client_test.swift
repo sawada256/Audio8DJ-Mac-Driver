@@ -17,6 +17,11 @@ struct DriverClientTest {
         // Device gone: remove, so the same ID can be listened to again later.
         step = DriverClient.listenerChange(from: 43, to: none)
         precondition(step.remove == 43 && step.add == nil)
-        print("PASS: control listener added, moved and removed with the device")
+        // Other programs holding the device get named; none means no warning.
+        precondition(DriverClient.foreignWarning(["foreignClients": "Google Chrome"])
+                     == "⚠︎ Google Chrome greift auf das Gerät zu (Aussetzer möglich)")
+        precondition(DriverClient.foreignWarning(["foreignClients": ""]) == nil)
+        precondition(DriverClient.foreignWarning([:]) == nil)
+        print("PASS: control listener added, moved and removed with the device; foreign client warning")
     }
 }

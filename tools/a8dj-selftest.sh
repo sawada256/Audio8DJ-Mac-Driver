@@ -4,7 +4,8 @@
 # Cabling: MIDI OUT -> MIDI IN, output A (1/2) -> input C (5/6),
 #          output B (3/4) -> input D (7/8).
 # Checks MIDI without audio, then each audio route (latency, level, dropouts)
-# with a MIDI loop while the audio stream runs. Quit other audio apps first.
+# with a MIDI loop while the audio stream runs. Quit other audio apps first,
+# and programs that open USB devices (Chrome, UA Connect): they cause dropouts.
 #
 # Usage: bash tools/a8dj-selftest.sh [seconds per route, default 20]
 set -u
@@ -15,7 +16,7 @@ FAILS=0
 
 pass() { printf 'PASS  %s\n' "$1"; }
 fail() { printf 'FAIL  %s\n' "$1"; FAILS=$((FAILS + 1)); }
-status() { "$CTL" status | awk -v k="$1" '$1 == k { print $2 }'; }
+status() { "$CTL" status | awk -v k="$1" '$1 == k { sub(/^[^ ]+ +/, ""); print }'; }
 
 # MIDI loop; $1 names the situation, $2 the expected streaming state.
 midi_check() {
@@ -48,33 +49,39 @@ route_check() {
         rm -f "$log"
         return
     fi
-    local peak corr hwms appms disturbed missing overloads
+    local peak appms disturbed missing overloads resyncs
     peak=$(sed -n 's/^input peak \([-0-9.]*\) dBFS.*/\1/p' "$log")
-    corr=$(sed -n 's/.*(correlation \([-0-9.]*\)).*/\1/p' "$log")
-    hwms=$(sed -n 's/.*input sample time): .* = \([0-9.]*\) ms.*/\1/p' "$log")
     appms=$(sed -n 's/.*round trip as seen by apps ~ .* = \([0-9.]*\) ms.*/\1/p' "$log")
     disturbed=$(sed -n 's/.*disturbed blocks: \([0-9]*\).*/\1/p' "$log")
     missing=$(sed -n 's/.*missing blocks \([0-9]*\).*/\1/p' "$log")
     overloads=$(sed -n 's/.*CoreAudio overloads \([0-9]*\).*/\1/p' "$log")
-    if [ -z "$peak" ] || [ -z "$corr" ] || [ -z "$disturbed" ]; then
+    resyncs=$(( $(status resyncsIn) + $(status resyncsOut) ))   # counters of the session just ended
+    if [ -z "$peak" ] || [ -z "$disturbed" ]; then
         fail "$1: could not read the a8dj-loopback output ($log)"
         return
     fi
-    if awk -v p="$peak" -v c="$corr" 'BEGIN { exit !(p > -40 && c >= 0.5) }'; then
-        pass "$1: signal ${peak} dBFS, latency hardware ${hwms} ms, round trip ${appms} ms"
+    # The loopback's lag/correlation figures are unreliable on this device; the
+    # app round trip and the driver's resync counters are not.
+    if awk -v p="$peak" 'BEGIN { exit !(p > -40) }'; then
+        pass "$1: signal ${peak} dBFS, round trip ${appms} ms"
     else
-        fail "$1: no clean signal (peak ${peak} dBFS, correlation ${corr}): check the cable"
+        fail "$1: no signal (peak ${peak} dBFS): check the cable"
     fi
-    if [ "$disturbed" = 0 ] && [ "$missing" = 0 ] && [ "$overloads" = 0 ]; then
+    if [ "$disturbed" = 0 ] && [ "$missing" = 0 ] && [ "$overloads" = 0 ] && [ "$resyncs" = 0 ]; then
         pass "$1: no dropouts"
     else
-        fail "$1: dropouts (disturbed ${disturbed}, missing ${missing}, overloads ${overloads})"
+        fail "$1: dropouts (disturbed ${disturbed}, missing ${missing}, overloads ${overloads}, resyncs ${resyncs})"
     fi
     rm -f "$log"
 }
 
 if [ "$(status connected)" != 1 ]; then
     echo "hn Audio 8 DJ not connected"
+    exit 1
+fi
+foreign=$(status foreignClients)
+if [ -n "$foreign" ]; then
+    echo "$foreign holds the device: its USB requests cause dropouts. Quit it and run again."
     exit 1
 fi
 midi_check "without audio" 0

@@ -420,4 +420,7 @@ void A8DJ_UsbGetStats(A8DJ_Stats *out)
         .inMarginUs = gInMarginUs, .outMarginUs = gOutMarginUs,
         .hwLatencyInUs = gHwLatencyInUs, .hwLatencyOutUs = gHwLatencyOutUs,
     };
+    pthread_mutex_lock(&gForeignMutex);
+    snprintf(out->foreignClients, sizeof(out->foreignClients), "%s", gForeign);
+    pthread_mutex_unlock(&gForeignMutex);
 }

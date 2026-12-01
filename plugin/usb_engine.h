@@ -84,6 +84,7 @@ typedef struct {
     unsigned ep1Packets, midiIn, midiOut;   // EP1 IN completions, MIDI bytes each way
     int      ep1LastCmd, ep1LastResult;     // last EP1 IN command byte and IOReturn
     unsigned ctlChanges;                    // control state changes seen (switch bounce shows as >1)
+    char     foreignClients[128];           // other programs holding the device, ", "-separated
     unsigned resyncsIn, resyncsOut, inStarve, outStarve, midiSendFails, midiLost;
     long     clockErrMaxUs;
     int      uframes, nbuf, inNbuf, inMarginUs, outMarginUs, hwLatencyInUs, hwLatencyOutUs;

@@ -972,6 +972,26 @@ static void TestSwitchDebounce(void)
     testNow = 0;
 }
 
+// Other programs holding the device (Chrome via WebUSB, UA Connect) delay its
+// isochronous transfers; the status names them so the app can warn.
+static void TestForeignClients(void)
+{
+    char name[64];
+    assert(ForeignClientName("pid 1459, Google Chrome", 999, name, sizeof(name)) && !strcmp(name, "Google Chrome"));
+    assert(!ForeignClientName("pid 999, com.apple.audio.", 999, name, sizeof(name)));   // ourselves
+    assert(!ForeignClientName("garbage", 999, name, sizeof(name)));
+    char list[128] = "";
+    ForeignAdd(list, sizeof(list), "Google Chrome");
+    ForeignAdd(list, sizeof(list), "UA Connect");
+    ForeignAdd(list, sizeof(list), "Google Chrome");                                     // listed once
+    assert(!strcmp(list, "Google Chrome, UA Connect"));
+    SetForeignClients(list);
+    A8DJ_Stats st;
+    A8DJ_UsbGetStats(&st);
+    assert(!strcmp(st.foreignClients, "Google Chrome, UA Connect"));
+    SetForeignClients("");
+}
+
 static void TestDefaultIsFast(void)
 {
     // No config file: the engine must come up on the measured fast profile.
@@ -1030,6 +1050,7 @@ int main(int argc, char **argv)
     TestRestoreOnlyOnArrival();
     TestArrivalWritesDefaults();
     TestFirstReplyBeforeRestoreArms();
+    TestForeignClients();
     TestPollDoesNotPostReader();
     TestStateFileIsOpenedSafely();
     TestLinkBackoff();

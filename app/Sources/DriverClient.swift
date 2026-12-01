@@ -33,6 +33,12 @@ final class DriverClient {
 
     func status() -> [String: Any]? { dictionary(Self.statusSelector) }
 
+    /// Menu line when other programs hold the device; their requests delay audio.
+    static func foreignWarning(_ status: [String: Any]) -> String? {
+        guard let names = status["foreignClients"] as? String, !names.isEmpty else { return nil }
+        return "⚠︎ \(names) greift auf das Gerät zu (Aussetzer möglich)"
+    }
+
     /// Partial update; "mode" alone also applies the driver's ground-lift preset.
     @discardableResult
     func setControl(_ values: [String: Any]) -> OSStatus {

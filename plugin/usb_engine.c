@@ -528,6 +528,59 @@ static DevIf FindDevice(uint16_t *outPid, uint16_t *outRel)
 
 // Registry-only discovery: do not open unrelated USB devices or claim the
 // audio interface while checking presence. The registry ID changes on replug.
+// Other programs holding the device. Their requests delay our isochronous
+// transfers (measured: Chrome and UA Connect cause resyncs and dropouts).
+static pthread_mutex_t gForeignMutex = PTHREAD_MUTEX_INITIALIZER;
+static char gForeign[128];
+
+/** Parses IOUserClientCreator ("pid N, name"); true and the name if not selfPid. */
+static int ForeignClientName(const char *creator, int selfPid, char *name, size_t cap)
+{
+    int pid = 0, at = 0;
+    if (sscanf(creator, "pid %d, %n", &pid, &at) != 1 || at == 0 || pid == selfPid) return 0;
+    snprintf(name, cap, "%s", creator + at);
+    return name[0] != 0;
+}
+
+/** Appends name to a ", "-separated list unless it is already there. */
+static void ForeignAdd(char *list, size_t cap, const char *name)
+{
+    size_t n = strlen(name);
+    for (const char *p = list; (p = strstr(p, name)); p += n)
+        if ((p == list || p[-2] == ',') && (p[n] == 0 || p[n] == ',')) return;
+    size_t used = strlen(list);
+    snprintf(list + used, cap - used, "%s%s", used ? ", " : "", name);
+}
+
+static void SetForeignClients(const char *list)
+{
+    pthread_mutex_lock(&gForeignMutex);
+    snprintf(gForeign, sizeof(gForeign), "%s", list);
+    pthread_mutex_unlock(&gForeignMutex);
+}
+
+/** Collects the creators of all user clients below the device, except ours. */
+static void ScanForeignClients(io_service_t device)
+{
+    char list[sizeof(gForeign)] = "";
+    io_iterator_t it = IO_OBJECT_NULL;
+    if (IORegistryEntryCreateIterator(device, kIOServicePlane, kIORegistryIterateRecursively, &it) == KERN_SUCCESS) {
+        io_registry_entry_t e;
+        while ((e = IOIteratorNext(it))) {
+            CFTypeRef v = IORegistryEntryCreateCFProperty(e, CFSTR("IOUserClientCreator"), NULL, 0);
+            char creator[96], name[64];
+            if (v && CFGetTypeID(v) == CFStringGetTypeID() &&
+                CFStringGetCString(v, creator, sizeof(creator), kCFStringEncodingUTF8) &&
+                ForeignClientName(creator, getpid(), name, sizeof(name)))
+                ForeignAdd(list, sizeof(list), name);
+            if (v) CFRelease(v);
+            IOObjectRelease(e);
+        }
+        IOObjectRelease(it);
+    }
+    SetForeignClients(list);
+}
+
 static uint64_t ReadyDeviceID(int *needsFirmware)
 {
     *needsFirmware = 0;
@@ -544,8 +597,10 @@ static uint64_t ReadyDeviceID(int *needsFirmware)
         if (value && CFGetTypeID(value) == CFNumberGetTypeID())
             CFNumberGetValue(value, kCFNumberIntType, &release);
         if (value) CFRelease(value);
-        if (release == BCD_UPLOADED)
+        if (release == BCD_UPLOADED) {
             IORegistryEntryGetRegistryEntryID(svc, &identity);
+            ScanForeignClients(svc);
+        }
         else if (release == 0x000e)
             *needsFirmware = 1;
         IOObjectRelease(svc);

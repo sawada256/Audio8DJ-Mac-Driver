@@ -11,7 +11,7 @@ cat >"$dir/ctl" <<EOF
 #!/bin/bash
 case "\$1" in
 status) s=0; [ -f "$dir/streaming" ] && s=1
-        printf 'connected       1\nmidiLost        0\nstreaming       %s\n' "\$s" ;;
+        printf 'connected       1\nforeignClients  %s\nmidiLost        0\nresyncsIn       %s\nresyncsOut      0\nstreaming       %s\n' "\${FOREIGN:-}" "\${RESYNCS:-0}" "\$s" ;;
 midiloop) echo "midiloop: 10/10 notes came back" ;;
 esac
 EOF
@@ -38,11 +38,18 @@ run() { A8DJ_CTL="$dir/ctl" A8DJ_LOOPBACK="$dir/loopback" bash tools/a8dj-selfte
 out=$(run)
 grep -q 'PASS  MIDI without audio: 10/10' <<<"$out"
 grep -q 'PASS  MIDI during A 1/2 -> C 5/6: 10/10' <<<"$out"
-grep -q 'PASS  B 3/4 -> D 7/8: signal -14.2 dBFS, latency hardware 4.312 ms, round trip 6.98 ms' <<<"$out"
+grep -q 'PASS  B 3/4 -> D 7/8: signal -14.2 dBFS, round trip 6.98 ms' <<<"$out"
 grep -q 'all checks passed' <<<"$out"
 
 out=$(PEAK=-80.0 DISTURBED=3 run) && exit 1
-grep -q 'FAIL  A 1/2 -> C 5/6: no clean signal' <<<"$out"
-grep -q 'FAIL  A 1/2 -> C 5/6: dropouts (disturbed 3' <<<"$out"
+grep -q 'FAIL  A 1/2 -> C 5/6: no signal (peak -80.0 dBFS): check the cable' <<<"$out"
+grep -q 'FAIL  A 1/2 -> C 5/6: dropouts (disturbed 3, missing 0, overloads 0, resyncs 0)' <<<"$out"
 grep -q '4 check(s) failed' <<<"$out"
+# Driver resyncs alone are dropouts, even when the sine check missed them.
+out=$(RESYNCS=5 run) && exit 1
+grep -q 'FAIL  A 1/2 -> C 5/6: dropouts (disturbed 0, missing 0, overloads 0, resyncs 5)' <<<"$out"
+# Another program holding the device makes every result meaningless: stop first.
+out=$(FOREIGN="Google Chrome" run) && exit 1
+grep -q 'Google Chrome holds the device' <<<"$out"
+! grep -q 'MIDI without audio' <<<"$out"
 echo "PASS: selftest parses loopback/MIDI results, pass and fail paths"

@@ -21,7 +21,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         refresh()
     }
 
-    /// Gray: no device. Green: connected. Yellow: dropouts or resyncs in the last 10 s.
+    /// Gray: no device. Green: connected. Yellow: dropouts or resyncs in the last
+    /// 10 s, or another program holds the device.
     private func refresh() {
         let status = driver.status()
         var color = NSColor.systemGray
@@ -30,7 +31,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
                 .reduce(0) { $0 + ((status[$1] as? Int) ?? 0) }
             if lastTroubleCount >= 0 && trouble > lastTroubleCount { lastTrouble = Date() }
             lastTroubleCount = trouble
-            color = Date().timeIntervalSince(lastTrouble) < 10 ? .systemYellow : .systemGreen
+            let recent = Date().timeIntervalSince(lastTrouble) < 10
+            color = recent || DriverClient.foreignWarning(status) != nil ? .systemYellow : .systemGreen
         }
         let title = NSMutableAttributedString(string: "● ", attributes: [.foregroundColor: color])
         title.append(NSAttributedString(string: "A8DJ"))
@@ -41,6 +43,9 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         menu.addItem(disabled(statusLine()))
+        if let status = driver.status(), let warning = DriverClient.foreignWarning(status) {
+            menu.addItem(disabled(warning))
+        }
         menu.addItem(.separator())
         let control = driver.control()
         let mode = control?["mode"] as? Int

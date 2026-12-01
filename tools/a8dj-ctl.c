@@ -67,7 +67,9 @@ static void PrintEntry(const void *key, const void *value, void *context)
     } else if (CFGetTypeID(value) == CFStringGetTypeID()) {
         char s[1024] = "";
         CFStringGetCString(value, s, sizeof(s), kCFStringEncodingUTF8);
-        printf("%-15s\n%s", k, s);
+        size_t n = strlen(s);
+        if (n && s[n - 1] == '\n') printf("%-15s\n%s", k, s);   // multi-line block
+        else printf("%-15s %s\n", k, s);
     }
 }
 
