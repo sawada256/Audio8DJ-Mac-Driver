@@ -957,6 +957,8 @@ static CFDictionaryRef CopyStatusDict(void)
     if (h) { CFDictionarySetValue(d, CFSTR("ctlHistory"), h); CFRelease(h); }
     CFStringRef foreign = CFStringCreateWithCString(NULL, st.foreignClients, kCFStringEncodingUTF8);
     if (foreign) { CFDictionarySetValue(d, CFSTR("foreignClients"), foreign); CFRelease(foreign); }
+    CFStringRef serial = CFStringCreateWithCString(NULL, st.serial, kCFStringEncodingUTF8);
+    if (serial) { CFDictionarySetValue(d, CFSTR("serial"), serial); CFRelease(serial); }
     PutNumber(d, CFSTR("inMarginUs"), st.inMarginUs);
     PutNumber(d, CFSTR("outMarginUs"), st.outMarginUs);
     PutNumber(d, CFSTR("hwLatencyInUs"), st.hwLatencyInUs);

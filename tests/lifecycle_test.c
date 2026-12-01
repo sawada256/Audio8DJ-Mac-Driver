@@ -98,7 +98,7 @@ unsigned A8DJ_UsbControlGeneration(void) { return controlGen; }
 int A8DJ_UsbControlGetRaw(uint8_t raw[A8DJ_CONTROL_BYTES])
 { const uint8_t r[A8DJ_CONTROL_BYTES] = { 2, 2, 3, 0x81, 2, 0 }; memcpy(raw, r, sizeof(r)); return 0; }
 uint16_t A8DJ_UsbFirmwareVersion(void) { return 0x0018; }
-void A8DJ_UsbGetStats(A8DJ_Stats *out) { *out = (A8DJ_Stats){ .streaming = 1, .midi = 1, .resyncsIn = 3, .uframes = 8 }; }
+void A8DJ_UsbGetStats(A8DJ_Stats *out) { *out = (A8DJ_Stats){ .streaming = 1, .midi = 1, .resyncsIn = 3, .uframes = 8, .serial = "SN-TEST" }; }
 void A8DJ_UsbControlHistory(char *buf, size_t cap) { snprintf(buf, cap, "-5ms poll+1ms 00 02 03 01 02 00\n"); }
 
 /** Builds a global-scope, main-element address for a selector. */
@@ -130,6 +130,16 @@ static int DictInt(CFDictionaryRef d, const char *key)
     int n = -1;
     assert(CFNumberGetValue(v, kCFNumberIntType, &n));
     return n;
+}
+/** Returns a string dictionary entry as a C string in buf; asserts the key exists. */
+static const char *DictString(CFDictionaryRef d, const char *key, char *buf, size_t cap)
+{
+    CFStringRef k = CFStringCreateWithCString(NULL, key, kCFStringEncodingUTF8);
+    CFTypeRef v = CFDictionaryGetValue(d, k);
+    CFRelease(k);
+    assert(v && CFGetTypeID(v) == CFStringGetTypeID());
+    assert(CFStringGetCString(v, buf, (CFIndex)cap, kCFStringEncodingUTF8));
+    return buf;
 }
 /** Writes a property list to the device's control property through the driver. */
 static OSStatus SetControl(CFPropertyListRef value)
@@ -212,6 +222,8 @@ static void TestStatusProperty(void)
         "resyncsOut", "inStarve", "outStarve", "clockErrMaxUs", "midiSendFails", "midiLost" };
     for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) (void)DictInt(d, keys[i]);
     assert(DictInt(d, "resyncsIn") == 3 && DictInt(d, "firmware") == 0x18 && DictInt(d, "uframes") == 8);
+    char text[64];
+    assert(!strcmp(DictString(d, "serial", text, sizeof(text)), "SN-TEST"));
     CFRelease(d);
     Boolean settable = true;
     AudioObjectPropertyAddress a = Custom(kA8DJPropertyStatus);

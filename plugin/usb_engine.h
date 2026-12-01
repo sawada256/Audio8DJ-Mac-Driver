@@ -234,6 +234,7 @@ typedef struct {
     int      ep1LastCmd, ep1LastResult;     // last EP1 IN command byte and IOReturn
     unsigned ctlChanges;                    // control state changes seen (switch bounce shows as >1)
     char     foreignClients[128];           // other programs holding the device, ", "-separated
+    char     serial[32];                    // USB serial number of the last ready device, "" if never seen
     unsigned resyncsIn, resyncsOut, inStarve, outStarve, midiSendFails, midiLost; ///< stream resyncs, ring starvations, MIDI send failures, MIDI bytes lost to a full ring
     long     clockErrMaxUs;     ///< largest clock error seen, in microseconds
     int      uframes, nbuf, inNbuf, inMarginUs, outMarginUs, hwLatencyInUs, hwLatencyOutUs; ///< active latency configuration

@@ -784,6 +784,40 @@ static void ScanForeignClients(io_service_t device)
     SetForeignClients(list);
 }
 
+// USB serial number of the last ready device; kept after a disconnect so the
+// device keeps its configured name (see device_name_inc.h).
+static pthread_mutex_t gSerialMutex = PTHREAD_MUTEX_INITIALIZER;
+static char gSerial[32];
+
+/**
+ * Stores the serial number under gSerialMutex, without trailing spaces (the
+ * device pads it: "SN-KT9FS65MTQ   ").
+ *
+ * @param raw Serial number as the device reports it.
+ */
+static void SetSerial(const char *raw)
+{
+    pthread_mutex_lock(&gSerialMutex);
+    snprintf(gSerial, sizeof(gSerial), "%s", raw);
+    for (size_t n = strlen(gSerial); n && gSerial[n - 1] == ' '; n--) gSerial[n - 1] = 0;
+    pthread_mutex_unlock(&gSerialMutex);
+}
+
+/**
+ * Reads the "USB Serial Number" property of the device.
+ *
+ * @param device Registry entry of the Audio 8 DJ.
+ */
+static void ReadSerial(io_service_t device)
+{
+    char serial[sizeof(gSerial)] = "";
+    CFTypeRef v = IORegistryEntryCreateCFProperty(device, CFSTR(kUSBSerialNumberString), NULL, 0);
+    if (v && CFGetTypeID(v) == CFStringGetTypeID())
+        CFStringGetCString(v, serial, sizeof(serial), kCFStringEncodingUTF8);
+    if (v) CFRelease(v);
+    if (serial[0]) SetSerial(serial);
+}
+
 /**
  * Looks up the firmware-ready Audio 8 DJ in the IORegistry.
  *
@@ -814,6 +848,7 @@ static uint64_t ReadyDeviceID(int *needsFirmware)
         if (release == BCD_UPLOADED) {
             IORegistryEntryGetRegistryEntryID(svc, &identity);
             ScanForeignClients(svc);
+            ReadSerial(svc);
         }
         else if (release == 0x000e)
             *needsFirmware = 1;

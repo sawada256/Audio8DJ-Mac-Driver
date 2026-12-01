@@ -552,4 +552,7 @@ void A8DJ_UsbGetStats(A8DJ_Stats *out)
     pthread_mutex_lock(&gForeignMutex);
     snprintf(out->foreignClients, sizeof(out->foreignClients), "%s", gForeign);
     pthread_mutex_unlock(&gForeignMutex);
+    pthread_mutex_lock(&gSerialMutex);
+    snprintf(out->serial, sizeof(out->serial), "%s", gSerial);
+    pthread_mutex_unlock(&gSerialMutex);
 }
