@@ -51,10 +51,12 @@ def main():
     for binary in (bundle / 'Contents/MacOS/Audio8DJ', midi, *tools, app / 'Contents/MacOS/hnAudio8DJ'):
         run('lipo', binary, '-verify_arch', 'arm64', 'x86_64')
         run('codesign', '--verify', '--strict', binary)
+
     if STAGE.exists():
         shutil.rmtree(STAGE)
     STAGE.mkdir(parents=True)
     DIST.mkdir(exist_ok=True)
+
     copy(bundle, PAYLOAD / 'Library/Audio/Plug-Ins/HAL/hnAudio8DJ.driver')
     copy(midi, PAYLOAD / 'usr/local/bin/a8dj-midid')
     for tool in tools:
@@ -62,6 +64,7 @@ def main():
     copy(app, PAYLOAD / 'Applications' / app.name)
     copy(ROOT / 'packaging/de.hn-worx.a8dj.midid.plist',
          PAYLOAD / 'Library/LaunchAgents/de.hn-worx.a8dj.midid.plist')
+
     support = PAYLOAD / 'Library/Application Support/hnAudio8DJ'
     copy(ROOT / 'packaging/manage.sh', support / 'manage.sh')
     (support / 'README.txt').write_text(
@@ -70,6 +73,7 @@ def main():
         'Uninstall (interrupts system audio):\n'
         "sudo bash '/Library/Application Support/hnAudio8DJ/manage.sh' uninstall\n"
         'Backups and latency settings are preserved.\n')
+
     for name in ('install.command', 'uninstall.command'):
         copy(ROOT / 'packaging' / name, STAGE / name)
     copy(ROOT / 'scripts/set-latency.sh', STAGE / 'set-latency.command')
@@ -78,6 +82,7 @@ def main():
         copy(ROOT / name, STAGE / name)
     copy(ROOT / 'docs', STAGE / 'docs')
     copy(ROOT / 'firmware/README.md', STAGE / 'firmware/README.md')
+
     # Zip readers preserve these Unix mode bits; bash invocation also works.
     for path in STAGE.glob('*.command'):
         path.chmod(0o755)
@@ -88,6 +93,7 @@ def main():
             path.chmod(0o755)
         else:
             path.chmod(0o644)
+
     files = sorted(p for p in STAGE.rglob('*') if p.is_file() and p.name != '.DS_Store')
     (STAGE / 'SHA256SUMS').write_text(''.join(
         f'{sha(p)}  {p.relative_to(STAGE).as_posix()}\n' for p in files))
@@ -96,11 +102,13 @@ def main():
     if workspace.exists():
         shutil.rmtree(workspace)
     workspace.mkdir()
+
     pkg_scripts = workspace / 'scripts'
     shutil.copytree(ROOT / 'packaging/scripts', pkg_scripts, ignore=shutil.ignore_patterns('.DS_Store'))
     copy(ROOT / 'packaging/manage.sh', pkg_scripts / 'manage.sh')
     for path in pkg_scripts.iterdir():
         path.chmod(0o755)
+
     components = workspace / 'components.plist'
     run('pkgbuild', '--analyze', '--root', PAYLOAD, components)
     data = plistlib.loads(components.read_bytes())
@@ -109,11 +117,13 @@ def main():
         item['BundleIsVersionChecked'] = False
         item['BundleOverwriteAction'] = 'upgrade'
     components.write_bytes(plistlib.dumps(data))
+
     component = workspace / 'Audio8DJ-component.pkg'
     run('pkgbuild', '--root', PAYLOAD, '--component-plist', components,
         '--scripts', pkg_scripts, '--identifier', IDENTIFIER,
         '--version', VERSION, '--install-location', '/',
         '--ownership', 'recommended', '--filter', r'\.DS_Store$', component)
+
     resources = workspace / 'resources'
     resources.mkdir()
     (resources / 'ReadMe.html').write_text('''<!doctype html><html lang="en"><meta charset="utf-8">
@@ -126,9 +136,11 @@ def main():
 <p>Uninstall:</p>
 <pre>sudo bash '/Library/Application Support/hnAudio8DJ/manage.sh' uninstall</pre>
 </html>''')
+
     # Include both the original-code license and the firmware exclusion in UI.
     (resources / 'License.txt').write_text((ROOT / 'LICENSE').read_text() + '\n\n' +
                                           (ROOT / 'THIRD_PARTY_NOTICES.md').read_text())
+
     distribution = workspace / 'Distribution.xml'
     distribution.write_text(f'''<?xml version="1.0" encoding="utf-8"?>
 <installer-gui-script minSpecVersion="2">
@@ -142,9 +154,11 @@ def main():
 <choice id="default" title="Audio 8 DJ audio and MIDI"><pkg-ref id="{IDENTIFIER}"/></choice>
 <pkg-ref id="{IDENTIFIER}" version="{VERSION}" auth="Root">Audio8DJ-component.pkg</pkg-ref>
 </installer-gui-script>''')
+
     pkg = DIST / f'{NAME}-unsigned.pkg'
     run('productbuild', '--distribution', distribution, '--resources', resources,
         '--package-path', workspace, pkg)
+
     archive = DIST / f'{NAME}.zip'
     if archive.exists():
         archive.unlink()
@@ -153,6 +167,7 @@ def main():
             output.write(path, path.relative_to(STAGE.parent).as_posix())
     (DIST / 'SHA256SUMS.txt').write_text(''.join(
         f'{sha(p)}  {p.name}\n' for p in (pkg, archive)))
+
     print(f'Release artifacts: {DIST}')
 
 

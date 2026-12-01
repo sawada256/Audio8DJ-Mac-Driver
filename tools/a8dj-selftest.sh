@@ -8,8 +8,10 @@
 # and programs that open USB devices (Chrome, UA Connect): they cause dropouts.
 #
 # Usage: bash tools/a8dj-selftest.sh [seconds per route, default 20]
+
 # No -e: failing checks are counted and reported, not fatal.
 set -u
+
 SECONDS_PER_ROUTE=${1:-20}
 CTL=${A8DJ_CTL:-a8dj-ctl}
 LOOPBACK=${A8DJ_LOOPBACK:-a8dj-loopback}
@@ -25,6 +27,7 @@ midi_check() {
     lost0=$(status midiLost)
     result=$("$CTL" midiloop)
     lost1=$(status midiLost)
+
     if [ "$(status streaming)" != "$2" ]; then
         fail "MIDI $1: streaming is $(status streaming), expected $2"
     elif [ "$result" = "midiloop: 10/10 notes came back" ] && [ "$lost1" = "$lost0" ]; then
@@ -40,16 +43,20 @@ route_check() {
     log=$(mktemp -t a8dj-selftest)
     "$LOOPBACK" --out "$2" --in "$3" --seconds "$SECONDS_PER_ROUTE" >"$log" 2>&1 &
     local pid=$!
+
     for _ in $(seq 50); do                     # wait up to 5 s for the stream
         [ "$(status streaming)" = 1 ] && break
         sleep 0.1
     done
+
     midi_check "during $1" 1
+
     if ! wait "$pid"; then
         fail "$1: a8dj-loopback failed: $(tail -1 "$log")"
         rm -f "$log"
         return
     fi
+
     local peak appms disturbed missing overloads resyncs
     peak=$(sed -n 's/^input peak \([-0-9.]*\) dBFS.*/\1/p' "$log")
     appms=$(sed -n 's/.*round trip as seen by apps ~ .* = \([0-9.]*\) ms.*/\1/p' "$log")
@@ -57,10 +64,12 @@ route_check() {
     missing=$(sed -n 's/.*missing blocks \([0-9]*\).*/\1/p' "$log")
     overloads=$(sed -n 's/.*CoreAudio overloads \([0-9]*\).*/\1/p' "$log")
     resyncs=$(( $(status resyncsIn) + $(status resyncsOut) ))   # counters of the session just ended
+
     if [ -z "$peak" ] || [ -z "$disturbed" ]; then
         fail "$1: could not read the a8dj-loopback output ($log)"
         return
     fi
+
     # The loopback's lag/correlation figures are unreliable on this device; the
     # app round trip and the driver's resync counters are not.
     if awk -v p="$peak" 'BEGIN { exit !(p > -40) }'; then
@@ -68,11 +77,13 @@ route_check() {
     else
         fail "$1: no signal (peak ${peak} dBFS): check the cable"
     fi
+
     if [ "$disturbed" = 0 ] && [ "$missing" = 0 ] && [ "$overloads" = 0 ] && [ "$resyncs" = 0 ]; then
         pass "$1: no dropouts"
     else
         fail "$1: dropouts (disturbed ${disturbed}, missing ${missing}, overloads ${overloads}, resyncs ${resyncs})"
     fi
+
     rm -f "$log"
 }
 
@@ -80,11 +91,13 @@ if [ "$(status connected)" != 1 ]; then
     echo "hn Audio 8 DJ not connected"
     exit 1
 fi
+
 foreign=$(status foreignClients)
 if [ -n "$foreign" ]; then
     echo "$foreign holds the device: its USB requests cause dropouts. Quit it and run again."
     exit 1
 fi
+
 midi_check "without audio" 0
 route_check "A 1/2 -> C 5/6" 1 5
 route_check "B 3/4 -> D 7/8" 3 7

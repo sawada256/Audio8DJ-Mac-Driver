@@ -1,4 +1,5 @@
 #!/bin/bash
 set -euo pipefail
+
 if [ "${3:-/}" != / ]; then exit 1; fi
 bash '/Library/Application Support/hnAudio8DJ/manage.sh' activate

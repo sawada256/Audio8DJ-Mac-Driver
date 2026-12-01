@@ -36,6 +36,7 @@ with tempfile.TemporaryDirectory(prefix='a8dj-package-test-') as tmp:
         archive.extractall(extracted)
     release = extracted / NAME
     run('bash', 'install.command', '--dry-run', cwd=release)
+
     # Missing files must fail before authentication or any system operation.
     agent = release / 'payload/usr/local/bin/a8dj-midid'
     saved = agent.read_bytes()
@@ -44,17 +45,20 @@ with tempfile.TemporaryDirectory(prefix='a8dj-package-test-') as tmp:
     agent.write_bytes(saved + b'corrupt')
     run('bash', 'install.command', '--dry-run', cwd=release, ok=False)
     agent.write_bytes(saved)
+
     # Scripts must parse; pkg hooks must reject non-startup target volumes.
     for source in (ROOT / 'packaging').rglob('*'):
         if source.is_file() and (source.suffix in ('.sh', '.command') or source.name in ('preinstall', 'postinstall')):
             run('bash', '-n', source)
     run('bash', ROOT / 'packaging/scripts/preinstall', 'test.pkg', '/', '/Volumes/Other', ok=False)
+
     expanded = tmp / 'expanded-pkg'
     run('pkgutil', '--expand-full', ROOT / 'dist' / f'{NAME}-unsigned.pkg', expanded)
     payloads = list(expanded.glob('*.pkg/Payload'))
     assert len(payloads) == 1, payloads
     assert files(payloads[0]) == files(release / 'payload'), 'ZIP/PKG payload mismatch'
     payload = payloads[0]
+
     expected = {
         'Library/Audio/Plug-Ins/HAL/hnAudio8DJ.driver/Contents/Info.plist',
         'Library/Audio/Plug-Ins/HAL/hnAudio8DJ.driver/Contents/MacOS/Audio8DJ',
@@ -73,6 +77,7 @@ with tempfile.TemporaryDirectory(prefix='a8dj-package-test-') as tmp:
         'Applications/hn Audio 8 DJ.app/Contents/_CodeSignature/CodeResources',
     }
     assert set(files(payload)) == expected
+
     for binary in ('Library/Audio/Plug-Ins/HAL/hnAudio8DJ.driver/Contents/MacOS/Audio8DJ',
                    'usr/local/bin/a8dj-midid', 'usr/local/bin/a8dj-ctl',
                    'usr/local/bin/a8dj-loopback',
@@ -80,9 +85,11 @@ with tempfile.TemporaryDirectory(prefix='a8dj-package-test-') as tmp:
         run('lipo', payload / binary, '-verify_arch', 'arm64', 'x86_64')
         run('codesign', '--verify', '--strict', payload / binary)
         assert (payload / binary).stat().st_mode & 0o111, f'{binary} not executable'
+
     config = plistlib.loads((payload / 'Library/LaunchAgents/de.hn-worx.a8dj.midid.plist').read_bytes())
     assert config['ProgramArguments'] == ['/usr/local/bin/a8dj-midid']
     assert config['LimitLoadToSessionType'] == 'Aqua'
     assert 'UserName' not in config  # user LaunchAgent, not root daemon
+
     print('PASS: ZIP preflight, missing/corrupt rejection, paths with spaces, pkg target guard,')
     print('      identical ZIP/PKG payloads, expected paths, Universal binaries and signatures')

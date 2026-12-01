@@ -22,6 +22,7 @@
 #
 # If you hear a click and nothing here moves, the glitch is not in the data
 # path at all and the next place to look is analog.
+
 # No -e: a missing status file or a failed read must not end the watch.
 set -u
 
@@ -33,18 +34,18 @@ echo "(only the clock corrections rising is normal)"
 echo
 
 while :; do
-	if [ -r "$STATUS" ]; then
-		# Everything except the clock-correction count, which always moves.
-		now=$(grep -E '^resync=|^USB:|^output starve|^capture starve' "$STATUS" \
-		      | sed 's/clock corrections=[0-9]*//')
-		if [ "$now" != "$prev" ]; then
-			if [ -n "$prev" ]; then
-				echo "--- $(date '+%H:%M:%S') changed ---"
-				echo "$now"
-				echo
-			fi
-			prev="$now"
-		fi
-	fi
-	sleep 0.2
+    if [ -r "$STATUS" ]; then
+        # Everything except the clock-correction count, which always moves.
+        now=$(grep -E '^resync=|^USB:|^output starve|^capture starve' "$STATUS" \
+              | sed 's/clock corrections=[0-9]*//')
+        if [ "$now" != "$prev" ]; then
+            if [ -n "$prev" ]; then
+                echo "--- $(date '+%H:%M:%S') changed ---"
+                echo "$now"
+                echo
+            fi
+            prev="$now"
+        fi
+    fi
+    sleep 0.2
 done
