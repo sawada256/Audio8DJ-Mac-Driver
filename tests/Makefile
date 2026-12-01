@@ -32,13 +32,17 @@ control_test: control_test.c ../plugin/a8dj_control.h
 config_file_test: config_file_test.swift ../app/Sources/ConfigFile.swift
 	swiftc -swift-version 5 -parse-as-library -O -o $@ config_file_test.swift ../app/Sources/ConfigFile.swift
 
-driver_client_test: driver_client_test.swift ../app/Sources/DriverClient.swift
-	swiftc -swift-version 5 -parse-as-library -O -o $@ driver_client_test.swift ../app/Sources/DriverClient.swift
+localization_test: localization_test.swift ../app/Sources/Localization.swift $(wildcard ../app/Sources/*.swift ../app/Resources/*.lproj/Localizable.strings)
+	swiftc -swift-version 5 -parse-as-library -O -o $@ localization_test.swift ../app/Sources/Localization.swift
 
-test: control_test device_name_test config_file_test driver_client_test pack_test midi_test lifecycle_test usb_lifecycle_test audio_ring_test midi_transport_test
+driver_client_test: driver_client_test.swift ../app/Sources/DriverClient.swift ../app/Sources/Localization.swift
+	swiftc -swift-version 5 -parse-as-library -O -o $@ driver_client_test.swift ../app/Sources/DriverClient.swift ../app/Sources/Localization.swift
+
+test: control_test device_name_test config_file_test localization_test driver_client_test pack_test midi_test lifecycle_test usb_lifecycle_test audio_ring_test midi_transport_test
 	./control_test
 	./device_name_test
 	./config_file_test
+	./localization_test
 	./driver_client_test
 	./pack_test
 	@echo
@@ -52,6 +56,6 @@ test: control_test device_name_test config_file_test driver_client_test pack_tes
 	bash ctl_name_test.sh
 
 clean:
-	rm -f control_test device_name_test config_file_test driver_client_test pack_test midi_test lifecycle_test usb_lifecycle_test audio_ring_test midi_transport_test
+	rm -f control_test device_name_test config_file_test localization_test driver_client_test pack_test midi_test lifecycle_test usb_lifecycle_test audio_ring_test midi_transport_test
 
 .PHONY: all test clean

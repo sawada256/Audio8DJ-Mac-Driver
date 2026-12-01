@@ -20,7 +20,7 @@ struct DriverClientTest {
         precondition(step.remove == 43 && step.add == nil)
         // Other programs holding the device get named; none means no warning.
         precondition(DriverClient.foreignWarning(["foreignClients": "Google Chrome"])
-                     == "⚠︎ Google Chrome greift auf das Gerät zu (Aussetzer möglich)")
+                     == "⚠︎ Google Chrome is accessing the device (dropouts possible)")   // English without the app bundle
         precondition(DriverClient.foreignWarning(["foreignClients": ""]) == nil)
         precondition(DriverClient.foreignWarning([:]) == nil)
         print("PASS: control listener added, moved and removed with the device; foreign client warning")

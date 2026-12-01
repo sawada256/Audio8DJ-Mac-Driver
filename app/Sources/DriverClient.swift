@@ -55,7 +55,7 @@ final class DriverClient {
     ///   or `nil` if that entry is missing or empty.
     static func foreignWarning(_ status: [String: Any]) -> String? {
         guard let names = status["foreignClients"] as? String, !names.isEmpty else { return nil }
-        return "⚠︎ \(names) greift auf das Gerät zu (Aussetzer möglich)"
+        return String(format: L("⚠︎ %@ is accessing the device (dropouts possible)"), names)
     }
 
     /// Partial update; "mode" alone also applies the driver's ground-lift preset.
