@@ -29,6 +29,7 @@ Uninstall: `sudo bash '/Library/Application Support/hnAudio8DJ/manage.sh' uninst
 - **Menu bar:** gray = not connected, green = connected, yellow = dropouts/resyncs in the last 10 s. Choose the input mode from the menu.
 - **Settings:** ground lifts, lock, latency. Latency values apply once no app uses the device; sample rate and buffer size are set in the DAW.
 - **Terminal:** `a8dj-ctl status | get | set mode=phono | watch | midiloop`.
+- **Dropouts:** quit Google Chrome and UA Connect; they hold the device and delay its audio. The menu bar app warns when this happens ([details](docs/troubleshooting.md#other-programs-holding-the-device)).
 - **Latency profiles:** `bash scripts/set-latency.sh low|fast|mid|safe|show` (`/Users/Shared/audio8dj.conf`).
 
 ## Build from source
