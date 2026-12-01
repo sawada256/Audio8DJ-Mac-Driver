@@ -118,53 +118,53 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
         fitWindow()
     }
 
-    /// Creates the window with two tabs: "Device" (name, inputs, latency,
-    /// diagnostics) and "App" (language, login item).
+    /// Creates the window with flat tabs: "Device" (name, inputs), "Latency",
+    /// "Diagnostics" (status, event log, loopback) and "App" (language, login item).
     private func build() {
-        let stack = column()
+        let device = column()
         nameField.widthAnchor.constraint(equalToConstant: 200).isActive = true
         nameSave.target = self
         nameSave.action = #selector(saveName)
-        stack.addArrangedSubview(row(L("Name"), nameField))
-        stack.addArrangedSubview(nameSave)
+        device.addArrangedSubview(row(L("Name"), nameField))
+        device.addArrangedSubview(nameSave)
         serialLabel.preferredMaxLayoutWidth = 520
-        stack.addArrangedSubview(serialLabel)
+        device.addArrangedSubview(serialLabel)
 
-        stack.addArrangedSubview(heading(L("Inputs")))
+        device.addArrangedSubview(heading(L("Inputs")))
         for (key, title) in Self.lifts {
             let check = NSButton(checkboxWithTitle: title, target: self, action: #selector(toggleControl(_:)))
             check.identifier = NSUserInterfaceItemIdentifier(key)
             checks[key] = check
-            stack.addArrangedSubview(check)
+            device.addArrangedSubview(check)
         }
 
-        stack.addArrangedSubview(heading(L("Latency")))
+        let latency = column()
         profile.addItems(withTitles: ConfigFile.presets + [Self.custom])
         profile.target = self
         profile.action = #selector(selectProfile)
-        stack.addArrangedSubview(row(L("Profile"), profile))
+        latency.addArrangedSubview(row(L("Profile"), profile))
         for key in ConfigFile.keys {
             let field = NSTextField(string: "")
             field.placeholderString = L("Driver default")
             field.delegate = self
             field.widthAnchor.constraint(equalToConstant: 120).isActive = true
             fields[key] = field
-            stack.addArrangedSubview(row(Self.labels[key] ?? key, field))
+            latency.addArrangedSubview(row(Self.labels[key] ?? key, field))
         }
         let save = NSButton(title: L("Save"), target: self, action: #selector(saveLatency))
-        stack.addArrangedSubview(save)
-        stack.addArrangedSubview(note(L("Applies once no app uses the device. Sample rate and buffer size are set in the DAW.")))
+        latency.addArrangedSubview(save)
+        latency.addArrangedSubview(note(L("Applies once no app uses the device. Sample rate and buffer size are set in the DAW.")))
 
-        stack.addArrangedSubview(heading(L("Diagnostics")))
-        stack.addArrangedSubview(diagnostics)
+        let diagnosis = column()
+        diagnosis.addArrangedSubview(diagnostics)
         let log = NSButton(title: L("Open event log"), target: self, action: #selector(openLog))
         loopbackButton.target = self
         loopbackButton.action = #selector(runLoopback)
         adoptButton.target = self
         adoptButton.action = #selector(adoptMeasurement)
         adoptButton.isEnabled = false
-        stack.addArrangedSubview(NSStackView(views: [log, loopbackButton, adoptButton]))
-        stack.addArrangedSubview(note(L("Loopback: cable from output 7/8 to input 7/8. Only without a running audio app; the test signal is audible.")))
+        diagnosis.addArrangedSubview(NSStackView(views: [log, loopbackButton, adoptButton]))
+        diagnosis.addArrangedSubview(note(L("Loopback: cable from output 7/8 to input 7/8. Only without a running audio app; the test signal is audible.")))
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
         scroll.documentView = loopbackOutput
@@ -173,7 +173,7 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
         loopbackOutput.autoresizingMask = [.width]
         scroll.heightAnchor.constraint(equalToConstant: 120).isActive = true
         scroll.widthAnchor.constraint(equalToConstant: 520).isActive = true
-        stack.addArrangedSubview(scroll)
+        diagnosis.addArrangedSubview(scroll)
 
         let app = column()
         language.addItems(withTitles: AppLanguage.allCases.map(\.title))
@@ -187,8 +187,9 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
         loginCheck.state = FileManager.default.fileExists(atPath: Self.agentPath) ? .on : .off
         app.addArrangedSubview(loginCheck)
 
-        pages = [stack, app]
-        for (label, column) in [(L("Device"), stack), (L("App"), app)] {
+        let tabPages = [(L("Device"), device), (L("Latency"), latency), (L("Diagnostics"), diagnosis), (L("App"), app)]
+        pages = tabPages.map(\.1)
+        for (label, column) in tabPages {
             let container = NSView()
             column.translatesAutoresizingMaskIntoConstraints = false
             container.addSubview(column)
