@@ -5,7 +5,7 @@ sh plugin/build.sh
 mkdir -p build/bin
 for name in a8dj-midid a8dj-audio a8dj-loopback a8dj-ctl; do
     case "$name" in
-        a8dj-midid) frameworks=(-framework CoreMIDI -framework CoreFoundation) ;;
+        a8dj-midid) frameworks=(-framework CoreAudio -framework CoreMIDI -framework CoreFoundation) ;;
         a8dj-audio) frameworks=(-framework CoreAudio -framework CoreFoundation) ;;
         a8dj-loopback) frameworks=(-framework CoreAudio -framework CoreFoundation -framework Accelerate) ;;
         a8dj-ctl) frameworks=(-framework CoreAudio -framework CoreMIDI -framework CoreFoundation -framework IOKit) ;;

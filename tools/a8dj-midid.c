@@ -2,20 +2,24 @@
  * @file a8dj-midid.c
  * @brief Per-user CoreMIDI agent. The HAL plug-in owns USB; FIFOs carry MIDI bytes.
  *
- * Publishes the virtual source "hn Audio 8 DJ MIDI In" (bytes read from
+ * Publishes the virtual source "<device name> MIDI In" (bytes read from
  * FIFO_TO_HOST, reassembled into whole messages by midi_parser_inc.h) and the
- * virtual destination "hn Audio 8 DJ MIDI Out" (packets queued and written to
- * FIFO_TO_DEV).
+ * virtual destination "<device name> MIDI Out" (packets queued and written to
+ * FIFO_TO_DEV). The device name is the CoreAudio name of the driver's device,
+ * checked every few seconds; the ports keep fixed unique IDs (midi_ports.h).
  *
  *   a8dj-midid [-v]        (-v logs every message in both directions)
  *
  * Runs until SIGINT or SIGTERM, or until a FIFO fails.
  */
 
+#include <CoreAudio/CoreAudio.h>
 #include <CoreMIDI/CoreMIDI.h>
 #include <stdatomic.h>
 #include "midi_fifo.h"
 #include "midi_queue.h"
+#include "midi_ports.h"
+#include "device_name_inc.h"
 #include <CoreFoundation/CoreFoundation.h>
 #include <errno.h>
 #include <mach/mach_time.h>
@@ -31,6 +35,8 @@
 
 #define FIFO_TO_HOST "/tmp/a8dj-midi-tohost"
 #define FIFO_TO_DEV  "/tmp/a8dj-midi-todev"
+#define kDeviceUID   "hnAudio8DJ:0"           ///< CoreAudio UID of the driver's device
+#define NAME_CHECK_SECONDS 2                  ///< how often the device name is compared
 
 static MIDIClientRef   gClient;
 static MIDIEndpointRef gSource;      // device -> host
@@ -137,6 +143,66 @@ static int OpenFifo(const char *path)
 static volatile sig_atomic_t gStop;
 
 /**
+ * Reads the CoreAudio name of the driver's device.
+ *
+ * @param out  Receives the name; left unchanged if the device is not published.
+ * @param size Size of out.
+ */
+static void ReadDeviceName(char *out, size_t size)
+{
+    AudioObjectPropertyAddress a = { kAudioHardwarePropertyTranslateUIDToDevice,
+        kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
+    CFStringRef uid = CFSTR(kDeviceUID);
+    AudioObjectID dev = kAudioObjectUnknown;
+    UInt32 sz = sizeof(dev);
+    if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &a, sizeof(uid), &uid, &sz, &dev) != noErr ||
+        dev == kAudioObjectUnknown) return;
+    a.mSelector = kAudioObjectPropertyName;
+    CFStringRef name = NULL;
+    sz = sizeof(name);
+    if (AudioObjectGetPropertyData(dev, &a, 0, NULL, &sz, &name) != noErr || !name) return;
+    char buf[A8DJ_NAME_MAX];
+    if (CFStringGetCString(name, buf, sizeof(buf), kCFStringEncodingUTF8) && buf[0])
+        snprintf(out, size, "%s", buf);
+    CFRelease(name);
+}
+
+/**
+ * Names an endpoint "<device> <suffix>".
+ *
+ * @param endpoint Port to rename; ignored if 0.
+ * @param device   Device name.
+ * @param suffix   "MIDI In" or "MIDI Out".
+ */
+static void NamePort(MIDIEndpointRef endpoint, const char *device, const char *suffix)
+{
+    if (!endpoint) return;
+    CFStringRef name = CFStringCreateWithFormat(NULL, NULL, CFSTR("%s %s"), device, suffix);
+    if (!name) return;
+    MIDIObjectSetStringProperty(endpoint, kMIDIPropertyName, name);
+    CFRelease(name);
+}
+
+/**
+ * Renames both ports if the device name changed since the last call.
+ *
+ * @param current Name the ports have now; updated.
+ * @param size    Size of current.
+ */
+static void SyncPortNames(char *current, size_t size)
+{
+    char name[A8DJ_NAME_MAX];
+    snprintf(name, sizeof(name), "%s", current);
+    ReadDeviceName(name, sizeof(name));
+    if (!strcmp(name, current)) return;
+    snprintf(current, size, "%s", name);
+    NamePort(gSource, current, "MIDI In");
+    NamePort(gDest, current, "MIDI Out");
+    printf("  virtual ports : %s MIDI In / %s MIDI Out\n", current, current);
+    fflush(stdout);
+}
+
+/**
  * SIGINT/SIGTERM handler: requests a clean shutdown.
  *
  * @param s Signal number (unused).
@@ -175,22 +241,41 @@ int main(int argc, char **argv)
         fprintf(stderr, "MIDIClientCreate failed: %d\n", (int)e);
         return 1;
     }
-    e = MIDISourceCreate(gClient, CFSTR("hn Audio 8 DJ MIDI In"), &gSource);
+    char portName[A8DJ_NAME_MAX] = A8DJ_DEFAULT_NAME;
+    ReadDeviceName(portName, sizeof(portName));
+    CFStringRef inName = CFStringCreateWithFormat(NULL, NULL, CFSTR("%s MIDI In"), portName);
+    CFStringRef outName = CFStringCreateWithFormat(NULL, NULL, CFSTR("%s MIDI Out"), portName);
+    e = MIDISourceCreate(gClient, inName, &gSource);
     if (e != noErr) fprintf(stderr, "MIDISourceCreate failed: %d\n", (int)e);
-    e = MIDIDestinationCreate(gClient, CFSTR("hn Audio 8 DJ MIDI Out"),
+    e = MIDIDestinationCreate(gClient, outName,
                               DestReadProc, NULL, &gDest);
     if (e != noErr) fprintf(stderr, "MIDIDestinationCreate failed: %d\n", (int)e);
+    CFRelease(inName);
+    CFRelease(outName);
     if (!gSource && !gDest) return 1;
+    // Fixed IDs: tools find the ports by them, hosts keep their routing
+    // when the device is renamed.
+    if (gSource) MIDIObjectSetIntegerProperty(gSource, kMIDIPropertyUniqueID, A8DJ_MIDI_IN_UNIQUE_ID);
+    if (gDest) MIDIObjectSetIntegerProperty(gDest, kMIDIPropertyUniqueID, A8DJ_MIDI_OUT_UNIQUE_ID);
 
     ParserReset();
     printf("hn Audio 8 DJ MIDI agent started\n");
-    printf("  virtual ports : hn Audio 8 DJ MIDI In / hn Audio 8 DJ MIDI Out\n");
+    printf("  virtual ports : %s MIDI In / %s MIDI Out\n", portName, portName);
     printf("  FIFO          : %s (receive) / %s (send)\n", FIFO_TO_HOST, FIFO_TO_DEV);
     fflush(stdout);
 
     // CoreMIDI callbacks enqueue whole packets. This ordinary thread retries
     // FIFO backpressure/partial writes instead of silently dropping a suffix.
+    uint64_t nextNameCheck = 0;
+    mach_timebase_info_data_t timebase;
+    mach_timebase_info(&timebase);
+    const uint64_t nameCheckTicks = NAME_CHECK_SECONDS * 1000000000ull * timebase.denom / timebase.numer;
     while (!gStop) {
+        uint64_t now = mach_absolute_time();
+        if (now >= nextNameCheck) {
+            SyncPortNames(portName, sizeof(portName));
+            nextNameCheck = now + nameCheckTicks;
+        }
         struct pollfd fds[3] = {
             { .fd = gToHostFd, .events = POLLIN },
             { .fd = gWake[0], .events = POLLIN },
