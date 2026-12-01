@@ -3,6 +3,7 @@ import CoreAudio
 
 @main
 struct DriverClientTest {
+    /// Checks listener moves and the foreign client warning; a failed precondition traps.
     static func main() {
         let none = AudioObjectID(kAudioObjectUnknown)
         // First device: add only.

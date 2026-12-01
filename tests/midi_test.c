@@ -17,6 +17,7 @@ static uint8_t gEmitted[16384];
 static int     gEmittedLen;
 static int     gEmitCount;
 
+/** Parser output stub: asserts the message size and appends the bytes to gEmitted. */
 static void TestEmit(const uint8_t *b, int n)
 {
     assert(n > 0 && n <= 4096);
@@ -65,6 +66,7 @@ static const uint8_t kRunningExpect[] = {
 static const uint8_t kInterleaved[] = { 0x90, 0x3C, 0xF8, 0x40 };
 static const uint8_t kInterleavedExpect[] = { 0xF8, 0x90, 0x3C, 0x40 };
 
+/** Compares the emitted bytes with the expected ones and prints the result; returns 1 on match. */
 static int Check(const char *name, const uint8_t *want, int wantLen)
 {
     int ok = (gEmittedLen == wantLen) && !memcmp(gEmitted, want, (size_t)wantLen);
@@ -79,8 +81,10 @@ static int Check(const char *name, const uint8_t *want, int wantLen)
     return ok;
 }
 
+/** Clears the captured output and the parser state. */
 static void Reset(void) { gEmittedLen = 0; gEmitCount = 0; ParserReset(); }
 
+/** Runs every parser case plus a 1 MB random bounds check; returns 0 if all cases match, 1 otherwise. */
 int main(void)
 {
     int ok = 1;

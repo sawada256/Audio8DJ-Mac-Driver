@@ -1,11 +1,42 @@
-// usb_engine.c — isochronous streaming for the Audio 8 DJ, run inside coreaudiod.
-//
-// Wire format:
-//   32 bytes = one sample frame = two 16-byte blocks
-//   block = [4 check bytes][3 byte-planes of 4 streams each]
-//   stream s has its sample at [4+s], [8+s], [12+s], most significant first
-//   check(s, blk)   = (s << 1) | (~blk & 1)
-//   channel(s, blk) = s * 2 + (~blk & 1)
+/**
+ * @file usb_engine.c
+ * @brief Isochronous streaming for the Audio 8 DJ, run inside coreaudiod.
+ *
+ * USB side of the CoreAudio HAL plug-in. Responsibilities:
+ * - Firmware: a device still on its EEPROM image (bcdDevice 0x000E) gets the
+ *   bundled FX2 image uploaded on a background thread (PrepThread).
+ * - Presence: registry-only polling for firmware-ready hardware and for other
+ *   programs holding the device (A8DJ_UsbPollDevice).
+ * - Open and configure: device and interface, alt setting, pipes, the EP1
+ *   handshake and AUDIO_PARAMS (OpenInterface, OpenAndConfigure).
+ * - Streaming: a time-constraint thread keeps NBUF_IN isochronous IN and NBUF
+ *   isochronous OUT transfers queued, resynchronises transfers whose bus frame
+ *   has gone by, re-arms the whole chain as a last resort and keeps both
+ *   timelines aligned across the gaps (QueueWithResync, XferComplete).
+ * - Clock: the IN stream is the device clock. A delay-locked loop turns
+ *   (frames received, bus time) into the anchor published to CoreAudio
+ *   (ClockObserve, PublishClock); a drift loop lengthens or shortens OUT
+ *   microframes to follow it (DriftAdjust).
+ * - Rings: float32 capture and playback rings shared with the HAL IO thread,
+ *   indexed by absolute frame position and tagged per session.
+ * - EP1 command channel: synchronous commands during setup, an always-posted
+ *   asynchronous reader for MIDI input and READ_IO replies, MIDI output.
+ * - Latency configuration: the config file sets the transfer geometry, the
+ *   safety offsets and the reported latency (LoadConfig).
+ * - Diagnostics: status string, status file (/tmp/a8dj-status.txt) and an
+ *   event log fed from the streaming thread through a lock-free ring.
+ *
+ * The idle device link (EP1 without streaming), the input controls and
+ * A8DJ_UsbGetStats live in device_link_inc.h, included at the end of this
+ * file because it shares the private state.
+ *
+ * Wire format:
+ *   32 bytes = one sample frame = two 16-byte blocks
+ *   block = [4 check bytes][3 byte-planes of 4 streams each]
+ *   stream s has its sample at [4+s], [8+s], [12+s], most significant first
+ *   check(s, blk)   = (s << 1) | (~blk & 1)
+ *   channel(s, blk) = s * 2 + (~blk & 1)
+ */
 
 #include "usb_engine.h"
 #include "midi.h"
@@ -18,7 +49,7 @@
 #ifndef A8DJ_LOG_OPEN
 #define A8DJ_LOG_OPEN A8DJ_OpenLogFile
 #endif
-#define A8DJ_EVENT_LOG "/tmp/a8dj-events.log"
+#define A8DJ_EVENT_LOG "/tmp/a8dj-events.log"  ///< Event log written by the monitor thread
 #include <time.h>
 #include <math.h>
 #include <limits.h>
@@ -40,17 +71,18 @@
 
 #include "../firmware/audio8dj_firmware.h"
 
-#define NI_VID          0x17CC
-#define PID_RUN         0x1978
-#define BCD_UPLOADED    0x0018
-#define FX2_CPUCS       0xE600
-#define FX2_REQ_FWLOAD  0xA0
+#define NI_VID          0x17CC  ///< Native Instruments USB vendor ID
+#define PID_RUN         0x1978  ///< Audio 8 DJ product ID
+#define BCD_UPLOADED    0x0018  ///< bcdDevice once the bundled firmware runs (EEPROM image: 0x000E)
+#define FX2_CPUCS       0xE600  ///< FX2 CPU control/status register; 1 holds the 8051 in reset
+#define FX2_REQ_FWLOAD  0xA0  ///< FX2 vendor request that writes internal memory
 
-#define EP1_BULK_OUT    0x01
-#define EP1_BULK_IN     0x81
-#define EP_ISO_IN       0x82
-#define EP_ISO_OUT      0x06
+#define EP1_BULK_OUT    0x01  ///< EP1 bulk OUT: commands and MIDI output
+#define EP1_BULK_IN     0x81  ///< EP1 bulk IN: command replies and MIDI input
+#define EP_ISO_IN       0x82  ///< Isochronous capture endpoint (alt setting 1 only)
+#define EP_ISO_OUT      0x06  ///< Isochronous playback endpoint (alt setting 1 only)
 
+/** EP1 command bytes: first byte of a command packet and of its reply. */
 #define EP1_CMD_GET_DEVICE_INFO  1
 #define EP1_CMD_READ_IO          4   // reply: the six control bytes (a8dj_control.h)
 #define EP1_CMD_WRITE_IO         5
@@ -58,18 +90,18 @@
 #define EP1_CMD_MIDI_WRITE       7
 #define EP1_CMD_AUDIO_PARAMS     9
 #define EP1_CMD_AUTO_MSG        11   // {1,0,0}: device pushes READ_IO replies and MIDI input
-#define DEPTH_24                 2
+#define DEPTH_24                 2  ///< AUDIO_PARAMS sample depth code for 24 bit
 
-#define WIRE_FRAME_BYTES  32
-#define WIRE_STREAMS       4
-#define WIRE_BLOCKS        2
+#define WIRE_FRAME_BYTES  32  ///< Bytes per sample frame on the wire
+#define WIRE_STREAMS       4  ///< Streams per 16-byte block
+#define WIRE_BLOCKS        2  ///< Blocks per sample frame
 
-#define ISO_MAXPKT     512
+#define ISO_MAXPKT     512  ///< Largest isochronous packet; IN packets sit at this stride
 // The queue depth is the dominant term in output latency: the engine reads the
 // playback ring NBUF transfers ahead of what the device is playing.
 //
 // Queue depth is configurable through LoadConfig; see docs/development.md.
-#define XFER_UFRAMES_MAX 32
+#define XFER_UFRAMES_MAX 32  ///< Largest uframes value; sizes the DMA buffers
 #define NBUF_MAX          8            // buffers allocated per direction
 #define NBUF_OUT_MAX      4            // OUT depth is the output lead; keep it short
 
@@ -77,6 +109,7 @@ static int gUframes = 16;              // microframes per transfer
 static int gNbuf    = 4;               // OUT transfers in flight
 static int gNbufIn  = 4;               // IN transfers in flight (in_nbuf; default = nbuf)
 
+/** Configured geometry; XFER_FRAMES is one transfer in 1 ms bus frames. */
 #define XFER_UFRAMES    gUframes
 #define XFER_FRAMES     (gUframes / 8)
 #define NBUF            gNbuf
@@ -88,80 +121,84 @@ static int gNbufIn  = 4;               // IN transfers in flight (in_nbuf; defau
 // of this many frames, so raising the advertised rates without raising this
 // would overflow it -- 192 kHz alone needs 26.
 #define OUT_MAX_UFRAME_FRAMES 16
-#define A8DJ_MAX_RATE (8000 * (OUT_MAX_UFRAME_FRAMES - 2))
+#define A8DJ_MAX_RATE (8000 * (OUT_MAX_UFRAME_FRAMES - 2))  ///< Highest accepted rate, Hz (112000)
 
 // Power of two so ring indexing is a mask. 32768 frames is ~0.68 s at 48 kHz.
 #define RING_FRAMES   32768
 #define RING_MASK     (RING_FRAMES - 1)
 
-#define NCHUNKS (sizeof(audio8dj_firmware) / sizeof(audio8dj_firmware[0]))
+#define NCHUNKS (sizeof(audio8dj_firmware) / sizeof(audio8dj_firmware[0]))  ///< Chunks in the bundled firmware image
 
+/** IOKit device and interface handles. */
 typedef IOUSBDeviceInterface       **DevIf;
 typedef IOUSBInterfaceInterface182 **IfIf;
 
+/** Per-buffer context, passed as refcon to each isochronous transfer. */
 typedef struct {
-    int idx;
-    int isInput;
+    int idx;  ///< Buffer index into inBuf/outBuf and the frame lists
+    int isInput;  ///< 1 for the IN (capture) chain, 0 for OUT
     int pending; // owned by the USB run-loop thread
     UInt64   busFrame;    // first bus frame (1 ms) the transfer was queued for
     unsigned gapUframes;  // IN: microframes skipped just before this transfer
 } XferRef;
 
+/** Engine state; one device per plug-in. */
 static struct {
-    DevIf   dev;
-    IfIf    intf;
-    UInt8   pipeIsoIn, pipeIsoOut, pipeBulkOut, pipeBulkIn;
+    DevIf   dev;  ///< Device handle, opened by OpenInterface
+    IfIf    intf;  ///< Interface handle; retired under ep1Mutex
+    UInt8   pipeIsoIn, pipeIsoOut, pipeBulkOut, pipeBulkIn;  ///< Pipe indices from FindPipe, 0 if absent
 
-    pthread_t     thread;
+    pthread_t     thread;  ///< Streaming thread (StreamThread)
     int           threadValid;  // thread was created and not yet joined
-    CFRunLoopRef  runLoop;
-    _Atomic int   running;
+    CFRunLoopRef  runLoop;  ///< Streaming thread's run loop, retained
+    _Atomic int   running;  ///< Session is live; cleared to stop it
     _Atomic int   started;      // set once the thread has finished setting up
     _Atomic int   startPending; // streaming, but no device frame has arrived yet
     int           cancelStart; // protected by startMutex
-    int           startResult;
-    pthread_mutex_t startMutex;
-    pthread_cond_t  startCond;
+    int           startResult;  ///< Result passed to SignalStart
+    pthread_mutex_t startMutex;  ///< Guards the start handshake (also used by the link thread)
+    pthread_cond_t  startCond;  ///< Signalled by SignalStart and the link thread
 
     pthread_t     monThread;    // publishes the status file off the RT thread
-    int           monValid;
+    int           monValid;  ///< monThread created and not yet joined
 
     uint8_t         midiRx[512];   // must be at least the pipe's maxPacketSize
-    _Atomic int     midiPosted;
+    _Atomic int     midiPosted;  ///< The asynchronous EP1 IN read is outstanding
     pthread_mutex_t ep1Mutex;      // EP1 OUT is shared with AUDIO_PARAMS
-    _Atomic unsigned midiIn, midiOut;
+    _Atomic unsigned midiIn, midiOut;  ///< MIDI bytes received / sent
     _Atomic unsigned midiPkts, midiAcks;   // EP1 IN completions / MIDI_WRITE ACKs
     // Device -> host staging. Written by the EP1 completion on the streaming
-    // thread, drained by the MIDI thread. Single producer, single consumer.
+    // thread (on the link thread while idle), drained by the MIDI thread.
+    // Single producer, single consumer.
     uint8_t         midiRing[4096];
-    _Atomic unsigned midiHead, midiTail;
-    _Atomic unsigned midiLost;
+    _Atomic unsigned midiHead, midiTail;  ///< Producer / consumer cursors, free-running
+    _Atomic unsigned midiLost;  ///< Bytes dropped because the ring was full
     _Atomic unsigned midiSendFails;              // MIDI_WRITE attempts that failed
     _Atomic int      midiSendLastErr;            // their last IOReturn / reason
 
     // Device link: interface and EP1 kept open while no stream runs, so MIDI
     // and the input controls work without audio (device_link_inc.h).
-    _Atomic int      linkUp;
+    _Atomic int      linkUp;  ///< Idle link is running (or being set up)
     pthread_t        linkThread;
     int              linkValid;      // linkThread created and not yet joined
-    CFRunLoopRef     linkRunLoop;
+    CFRunLoopRef     linkRunLoop;  ///< Link thread's run loop, retained
     uint16_t         fwVersion;      // from GET_DEVICE_INFO, 0 if unknown
     _Atomic uint64_t ctlPacked;      // last control bytes, packed LE; written on EP1 completion
-    _Atomic int      ctlKnown;
+    _Atomic int      ctlKnown;  ///< ctlPacked holds a READ_IO reply from this connection
     _Atomic unsigned ctlGen;         // bumps when the control state changes
     unsigned         ctlSeenGen;     // presence-thread side
-    int              ctlRestorePending;
+    int              ctlRestorePending;  ///< Restore the saved state on the next control change
     uint64_t         presentID;      // registry ID of the ready device (PollDevice)
     uint64_t         ctlRestoredFor; // connection the saved state was restored for
     _Atomic int      linkReady;      // link thread has posted (or failed to post) the reader
     double           linkRetryAt;    // LinkUp backoff after a failed open
-    double           linkBackoff;
+    double           linkBackoff;  ///< Current backoff in seconds (2 to 30)
     int              linkAlt;        // alt setting the idle link runs on
     _Atomic int      ep1LastCmd;     // diagnostics: command byte of the last EP1 IN packet
     _Atomic int      ep1LastResult;  // diagnostics: IOReturn of the last EP1 IN completion
-    int              ctlHaveSaved;
-    int              ctlSavedLoaded;
-    A8DJ_Control     ctlSaved;
+    int              ctlHaveSaved;  ///< ctlSaved holds a valid state
+    int              ctlSavedLoaded;  ///< The state file has been read once
+    A8DJ_Control     ctlSaved;  ///< Last saved control state
 
     int           buffersQuarantined; // undrained DMA buffers must never be reused
     int           inited;       // one-time setup done
@@ -170,19 +207,19 @@ static struct {
     _Atomic int   prepBusy;     // prepThread still running
     _Atomic int   prepDone;     // a prepare pass has completed
 
-    _Atomic int rate;
-    uint64_t uframeCursor;
+    _Atomic int rate;  ///< Sample rate of the current session, Hz
+    uint64_t uframeCursor;  ///< OUT microframe counter driving SamplesInUframe
 
-    uint8_t        *inBuf[NBUF_MAX],  *outBuf[NBUF_MAX];
-    IOUSBIsocFrame *inList[NBUF_MAX], *outList[NBUF_MAX];
-    XferRef         inRef[NBUF_MAX],   outRef[NBUF_MAX];
-    UInt64          nextIn, nextOut;
-    _Atomic int     inflight;
+    uint8_t        *inBuf[NBUF_MAX],  *outBuf[NBUF_MAX];  ///< DMA buffers, XFER_UFRAMES_MAX * ISO_MAXPKT bytes each
+    IOUSBIsocFrame *inList[NBUF_MAX], *outList[NBUF_MAX];  ///< Per-microframe descriptors
+    XferRef         inRef[NBUF_MAX],   outRef[NBUF_MAX];  ///< Transfer contexts (refcon)
+    UInt64          nextIn, nextOut;  ///< Bus frame (1 ms) each chain continues at
+    _Atomic int     inflight;  ///< Transfers queued and not yet completed
 
     Float32 *capture;    // device -> host
     Float32 *playback;   // host -> device
-    A8DJ_RingSlot *captureSlots, *playbackSlots;
-    int buffersReady;
+    A8DJ_RingSlot *captureSlots, *playbackSlots;  ///< Per-frame tags for the rings (audio_ring.h)
+    int buffersReady;  ///< All long-lived buffers were allocated
 
     _Atomic uint64_t  clockSequence; // even = coherent clock publication
     _Atomic uint64_t  clockSeed;         // bumped per session; CoreAudio uses it
@@ -201,7 +238,7 @@ static struct {
     _Atomic unsigned rearms;                     // whole-chain restarts
     _Atomic long lastDriftErr;
     double   driftAvg;                   // smoothed outFrames - deviceFrames - lead
-    int      driftPrimed;
+    int      driftPrimed;  ///< driftAvg has been seeded
     _Atomic unsigned driftFix;                   // microframes lengthened or shortened
     _Atomic uint64_t lastWriteFrame;             // where CoreAudio last wrote
     _Atomic uint64_t lastWriteEnd;               // one past the last frame it wrote
@@ -221,14 +258,14 @@ static struct {
     int      outIdle;                            // streaming thread only
     uint64_t outIdleStart;                       // frame where writes stopped
     unsigned starveRun;                          // short microframes not yet classified
-    long     starveRunMin;
+    long     starveRunMin;  ///< Smallest margin within starveRun
     _Atomic unsigned startStarve;                // same, but in the first second
     _Atomic long outMarginMin;               // closest approach, in frames
     _Atomic unsigned inStarve;                   // capture read ahead of the device
     _Atomic long inMarginMin;                // closest approach, in frames
     _Atomic unsigned inGap;                      // capture frames never filled
     _Atomic unsigned inLostFrames;               // capture frames counted as silence
-    unsigned publishTick;
+    unsigned publishTick;  ///< Reset per session, otherwise unused
 
     // Microframes the bus skipped because a transfer had to be rescheduled.
     // The device kept converting through them, so the timelines must too.
@@ -237,10 +274,10 @@ static struct {
 
     // Clock filter: a delay-locked loop over (frames received, bus time).
     // Run on the streaming thread only; the result goes out via PublishClock.
-    int      dllPrimed;
-    uint64_t dllPos;
-    double   dllTime, dllTicksPerFrame, dllNominal;
-    double   dllB, dllC;
+    int      dllPrimed;  ///< Filter has its first observation
+    uint64_t dllPos;  ///< Frame position of the last update
+    double   dllTime, dllTicksPerFrame, dllNominal;  ///< Filtered time at dllPos, period estimate, nominal period (mach ticks)
+    double   dllB, dllC;  ///< Unused
     _Atomic long     clockErrMaxUs;              // worst raw-vs-filtered disagreement
     _Atomic unsigned clockResets;                // filter restarts after a jump
 
@@ -256,20 +293,34 @@ static struct {
     // Events from the streaming thread (single producer) to the monitor
     // thread (single consumer). Overwrites when full; the consumer notices.
     struct {
-        uint64_t host;
-        int      kind, a, b, c;
+        uint64_t host;  ///< mach time of the event
+        int      kind, a, b, c;  ///< EV_* code and its values (see MonitorTick)
     } events[64];
-    _Atomic unsigned evHead;
-    unsigned evTail;
+    _Atomic unsigned evHead;  ///< Producer cursor (streaming thread), free-running
+    unsigned evTail;  ///< Consumer cursor (monitor thread)
 
-    char status[64];
+    char status[64];  ///< Short state string, guarded by gStatusMutex
 } g;
 
+/** Event kinds pushed to g.events and written to the event log by MonitorTick. */
 enum { EV_RESYNC_IN = 1, EV_RESYNC_OUT, EV_REARM, EV_CLOCK_RESET, EV_CLOCK_SPIKE,
        EV_OUT_IDLE, EV_OUT_RESUME, EV_SUBMIT_FAIL };
-#define EVENT_RING 64u
+#define EVENT_RING 64u  ///< Capacity of g.events
 
-// Streaming thread only. No locks, no IO.
+/**
+ * Appends one event to the event ring for the monitor thread.
+ *
+ * Streaming thread only. No locks, no IO.
+ *
+ * Overwrites the oldest entry when the ring is full; MonitorTick notices and
+ * reports the loss.
+ *
+ * @param kind EV_* code.
+ * @param a    First event value (meaning per kind, see MonitorTick).
+ * @param b    Second event value.
+ * @param c    Third event value.
+ * @param host mach time of the event, 0 for now.
+ */
 static void PushEventCode(int kind, int a, int b, int c, uint64_t host)
 {
     unsigned head = atomic_load_explicit(&g.evHead, memory_order_relaxed);
@@ -282,29 +333,66 @@ static void PushEventCode(int kind, int a, int b, int c, uint64_t host)
     atomic_store_explicit(&g.evHead, head + 1, memory_order_release);
 }
 
+/**
+ * Appends an event with c = 0. Streaming thread only.
+ *
+ * @param kind EV_* code.
+ * @param a    First event value.
+ * @param b    Second event value.
+ * @param host mach time of the event, 0 for now.
+ */
 static void PushEvent(int kind, int a, int b, uint64_t host)
 {
     PushEventCode(kind, a, b, 0, host);
 }
 
+/**
+ * Raises *v to x if x is larger (lock-free CAS loop).
+ *
+ * @param v Value to update.
+ * @param x Candidate.
+ */
 static inline void AtomicMaxLong(_Atomic long *v, long x)
 {
     long cur = atomic_load_explicit(v, memory_order_relaxed);
     while (x > cur && !atomic_compare_exchange_weak(v, &cur, x)) {}
 }
 
+/**
+ * Lowers *v to x if x is smaller (lock-free CAS loop).
+ *
+ * @param v Value to update.
+ * @param x Candidate.
+ */
 static inline void AtomicMinLong(_Atomic long *v, long x)
 {
     long cur = atomic_load_explicit(v, memory_order_relaxed);
     while (x < cur && !atomic_compare_exchange_weak(v, &cur, x)) {}
 }
 
+/**
+ * Raises *v to x if x is larger (lock-free CAS loop).
+ *
+ * @param v Value to update.
+ * @param x Candidate.
+ */
 static inline void AtomicMaxInt(_Atomic int *v, int x)
 {
     int cur = atomic_load_explicit(v, memory_order_relaxed);
     while (x > cur && !atomic_compare_exchange_weak(v, &cur, x)) {}
 }
 
+/**
+ * Publishes the clock anchor read by A8DJ_UsbGetClock.
+ *
+ * Seqlock writer: clockSequence is odd while the pair is written, so readers
+ * retry instead of seeing half an update. Written by the streaming thread, or
+ * by session setup and reset while no transfer runs.
+ *
+ * @param frames     Device frames received.
+ * @param hostTime   mach host time at which they were complete.
+ * @param newSession Nonzero bumps clockSeed so CoreAudio sees a new timeline.
+ */
 static void PublishClock(uint64_t frames, uint64_t hostTime, int newSession)
 {
     atomic_fetch_add(&g.clockSequence, 1);
@@ -314,9 +402,17 @@ static void PublishClock(uint64_t frames, uint64_t hostTime, int newSession)
     atomic_fetch_add(&g.clockSequence, 1);
 }
 
-static pthread_mutex_t gStatusMutex = PTHREAD_MUTEX_INITIALIZER;
-static pthread_mutex_t gStatusFileMutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t gStatusMutex = PTHREAD_MUTEX_INITIALIZER;      ///< Guards g.status
+static pthread_mutex_t gStatusFileMutex = PTHREAD_MUTEX_INITIALIZER;  ///< Serialises status file writes
 
+/**
+ * Sets the short status string (printf style, truncated to 63 characters).
+ *
+ * Takes gStatusMutex, so not for the completion callbacks.
+ *
+ * @param fmt printf format.
+ * @param ... Format arguments.
+ */
 static void SetStatus(const char *fmt, ...)
 {
     char value[sizeof(g.status)] = {0};
@@ -329,6 +425,13 @@ static void SetStatus(const char *fmt, ...)
     pthread_mutex_unlock(&gStatusMutex);
 }
 
+/**
+ * Returns a copy of the status string.
+ *
+ * The copy is thread-local and stays valid until the same thread calls again.
+ *
+ * @return The status, or "idle" if none was set.
+ */
 const char *A8DJ_UsbStatus(void)
 {
     static _Thread_local char value[sizeof(g.status)];
@@ -338,13 +441,27 @@ const char *A8DJ_UsbStatus(void)
     return value[0] ? value : "idle";
 }
 
-// One transfer covers XFER_UFRAMES microframes; NBUF of them are always queued,
-// so the OUT read pointer runs that far ahead of what the device has played.
+/**
+ * Sample frames covered by one transfer, truncated.
+ *
+ * One transfer covers XFER_UFRAMES microframes; NBUF of them are always queued,
+ * so the OUT read pointer runs that far ahead of what the device has played.
+ *
+ * @param inRate Sample rate in Hz.
+ * @return Frames per transfer.
+ */
 uint32_t A8DJ_UsbTransferFrames(double inRate)
 {
     return (uint32_t)(XFER_UFRAMES * (inRate / 8000.0));
 }
 
+/**
+ * How far ahead of the device's play position the engine reads the playback
+ * ring: NBUF transfers.
+ *
+ * @param inRate Sample rate in Hz.
+ * @return Lead in frames.
+ */
 uint32_t A8DJ_UsbOutputLeadFrames(double inRate)
 {
     return NBUF * A8DJ_UsbTransferFrames(inRate);
@@ -359,21 +476,36 @@ static int gHwLatencyOutUs = 0;
 static int gInNbufKey  = -1;   // in_nbuf from the file, -1 if absent
 static int gLinkAltKey = -1;   // link_alt from the file: force the idle alt setting
 
+/**
+ * Converts microseconds to frames, rounded to nearest.
+ *
+ * @param us     Time in microseconds.
+ * @param inRate Sample rate in Hz.
+ * @return Frames, 0 for us <= 0 or an invalid rate.
+ */
 static uint32_t UsToFrames(int us, double inRate)
 {
     if (us <= 0 || !(inRate > 0)) return 0;
     return (uint32_t)llround((double)us * inRate / 1.0e6);
 }
 
-// How far from "now" CoreAudio must stay.
-//
-// Output: the engine reads the ring when it queues a transfer, NBUF transfers
-// ahead of the bus, and that transfer spans one more. Anything less and
-// CoreAudio writes frames the engine has already sent.
-//
-// Input: frames arrive a whole transfer at a time, so the newest transfer's
-// worth is never readable yet; the margin on top covers completion latency
-// and the device's uneven packet sizes.
+/**
+ * Safety offset reported to CoreAudio (kAudioDevicePropertySafetyOffset).
+ *
+ * How far from "now" CoreAudio must stay.
+ *
+ * Output: the engine reads the ring when it queues a transfer, NBUF transfers
+ * ahead of the bus, and that transfer spans one more. Anything less and
+ * CoreAudio writes frames the engine has already sent.
+ *
+ * Input: frames arrive a whole transfer at a time, so the newest transfer's
+ * worth is never readable yet; the margin on top covers completion latency
+ * and the device's uneven packet sizes.
+ *
+ * @param inRate  Sample rate in Hz.
+ * @param isInput Nonzero for the input side.
+ * @return Offset in frames.
+ */
 uint32_t A8DJ_UsbSafetyOffsetFrames(double inRate, int isInput)
 {
     uint32_t xfer = A8DJ_UsbTransferFrames(inRate);
@@ -382,14 +514,30 @@ uint32_t A8DJ_UsbSafetyOffsetFrames(double inRate, int isInput)
     return A8DJ_UsbOutputLeadFrames(inRate) + xfer + UsToFrames(gOutMarginUs, inRate);
 }
 
-// What lies outside the published timeline: converters and the device's own
-// buffering. The queue lead is already in the safety offset; reporting it
-// here as well counted it twice in every app's latency compensation.
+/**
+ * Latency reported to CoreAudio (kAudioDevicePropertyLatency), from
+ * hw_latency_in_us / hw_latency_out_us.
+ *
+ * What lies outside the published timeline: converters and the device's own
+ * buffering. The queue lead is already in the safety offset; reporting it
+ * here as well counted it twice in every app's latency compensation.
+ *
+ * @param inRate  Sample rate in Hz.
+ * @param isInput Nonzero for the input side.
+ * @return Latency in frames.
+ */
 uint32_t A8DJ_UsbDeviceLatencyFrames(double inRate, int isInput)
 {
     return UsToFrames(isInput ? gHwLatencyInUs : gHwLatencyOutUs, inRate);
 }
 
+/**
+ * Signed distance a - b between two frame positions, saturated to +-INT64_MAX.
+ *
+ * @param a Frame position.
+ * @param b Frame position.
+ * @return a - b.
+ */
 static int64_t FrameDistance(uint64_t a, uint64_t b)
 {
     if (a >= b) return a - b > INT64_MAX ? INT64_MAX : (int64_t)(a - b);
@@ -401,13 +549,27 @@ static _Atomic long gSecClockErrUs;
 static _Atomic long gSecInMargin = 1L << 30, gSecOutMargin = 1L << 30;
 static _Atomic int  gSecCbLateMs;
 
+/**
+ * Formats a margin for the status file; values >= 2^30 (nothing measured yet)
+ * print as "-".
+ *
+ * @param buf Output buffer.
+ * @param cap Size of buf.
+ * @param v   Margin in frames.
+ */
 static void FormatMargin(char *buf, size_t cap, long v)
 {
     if (v >= (1L << 30)) snprintf(buf, cap, "-");
     else snprintf(buf, cap, "%ld", v);
 }
 
-// The device name is cached by CoreAudio, so it cannot report live state.
+/**
+ * Rewrites /tmp/a8dj-status.txt with the counters and the MIDI state.
+ *
+ * The device name is cached by CoreAudio, so it cannot report live state.
+ *
+ * Does file IO under gStatusFileMutex: never call it from a completion callback.
+ */
 static void PublishStatus(void)
 {
     char secIn[24], secOut[24];
@@ -462,10 +624,22 @@ static void PublishStatus(void)
 
 #pragma mark - Wire helpers
 
+/**
+ * Maps a wire stream and block to its channel.
+ *
+ * @param stream Stream 0..3 within the block.
+ * @param blk    Block index; only its parity matters.
+ * @return Channel 0..7.
+ */
 static inline int     WireChannel(int stream, int blk) { return stream * 2 + (~blk & 1); }
 
 #pragma mark - Device discovery and firmware
 
+/**
+ * Builds an IOKit matching dictionary for NI_VID / PID_RUN.
+ *
+ * @return New dictionary (IOServiceGetMatchingServices consumes it), or NULL.
+ */
 static CFMutableDictionaryRef DeviceMatching(void)
 {
     CFMutableDictionaryRef match = IOServiceMatching(kIOUSBDeviceClassName);
@@ -485,7 +659,15 @@ static CFMutableDictionaryRef DeviceMatching(void)
     return match;
 }
 
-// MACH_PORT_NULL selects the default main port; kIOMainPortDefault needs macOS 12.
+/**
+ * Finds the first Audio 8 DJ and returns its device interface, not opened.
+ *
+ * MACH_PORT_NULL selects the default main port; kIOMainPortDefault needs macOS 12.
+ *
+ * @param outPid Receives the product ID; may be NULL.
+ * @param outRel Receives bcdDevice; may be NULL.
+ * @return Device interface the caller must Release, or NULL.
+ */
 static DevIf FindDevice(uint16_t *outPid, uint16_t *outRel)
 {
     CFMutableDictionaryRef match = DeviceMatching();
@@ -526,14 +708,20 @@ static DevIf FindDevice(uint16_t *outPid, uint16_t *outRel)
     return found;
 }
 
-// Registry-only discovery: do not open unrelated USB devices or claim the
-// audio interface while checking presence. The registry ID changes on replug.
 // Other programs holding the device. Their requests delay our isochronous
 // transfers (measured: Chrome and UA Connect cause resyncs and dropouts).
 static pthread_mutex_t gForeignMutex = PTHREAD_MUTEX_INITIALIZER;
 static char gForeign[128];
 
-/** Parses IOUserClientCreator ("pid N, name"); true and the name if not selfPid. */
+/**
+ * Parses an IOUserClientCreator string ("pid N, name").
+ *
+ * @param creator Property value.
+ * @param selfPid Our own pid; its clients are not foreign.
+ * @param name    Receives the process name.
+ * @param cap     Size of name.
+ * @return Nonzero if it parsed, belongs to another process and has a name.
+ */
 static int ForeignClientName(const char *creator, int selfPid, char *name, size_t cap)
 {
     int pid = 0, at = 0;
@@ -542,7 +730,13 @@ static int ForeignClientName(const char *creator, int selfPid, char *name, size_
     return name[0] != 0;
 }
 
-/** Appends name to a ", "-separated list unless it is already there. */
+/**
+ * Appends name to a ", "-separated list unless it is already there.
+ *
+ * @param list List to extend.
+ * @param cap  Size of list.
+ * @param name Name to add.
+ */
 static void ForeignAdd(char *list, size_t cap, const char *name)
 {
     size_t n = strlen(name);
@@ -552,6 +746,11 @@ static void ForeignAdd(char *list, size_t cap, const char *name)
     snprintf(list + used, cap - used, "%s%s", used ? ", " : "", name);
 }
 
+/**
+ * Stores the foreign client list under gForeignMutex.
+ *
+ * @param list ", "-separated process names.
+ */
 static void SetForeignClients(const char *list)
 {
     pthread_mutex_lock(&gForeignMutex);
@@ -559,7 +758,11 @@ static void SetForeignClients(const char *list)
     pthread_mutex_unlock(&gForeignMutex);
 }
 
-/** Collects the creators of all user clients below the device, except ours. */
+/**
+ * Collects the creators of all user clients below the device, except ours.
+ *
+ * @param device Registry entry of the Audio 8 DJ.
+ */
 static void ScanForeignClients(io_service_t device)
 {
     char list[sizeof(gForeign)] = "";
@@ -581,6 +784,17 @@ static void ScanForeignClients(io_service_t device)
     SetForeignClients(list);
 }
 
+/**
+ * Looks up the firmware-ready Audio 8 DJ in the IORegistry.
+ *
+ * Registry-only discovery: do not open unrelated USB devices or claim the
+ * audio interface while checking presence. The registry ID changes on replug.
+ * Also refreshes the foreign client list for that device.
+ *
+ * @param needsFirmware Set to 1 if a device on its EEPROM image (bcdDevice
+ *                      0x000E) was seen, else 0.
+ * @return Registry entry ID of the device running the bundled firmware, 0 if none.
+ */
 static uint64_t ReadyDeviceID(int *needsFirmware)
 {
     *needsFirmware = 0;
@@ -610,12 +824,12 @@ static uint64_t ReadyDeviceID(int *needsFirmware)
     return identity;
 }
 
-// Called by the HAL presence worker, serialized with Start/Stop. Firmware
-// preparation stays on its own thread and is retried after every cold replug.
 /**
  * Records which device connection is present (0 = none). A new connection
  * forgets the old control state here, before the link sends its first READ_IO:
  * the device answers only that one, so its reply must never be discarded.
+ *
+ * @param identity Registry ID from ReadyDeviceID, 0 for none.
  */
 static void SetPresent(uint64_t identity)
 {
@@ -623,6 +837,19 @@ static void SetPresent(uint64_t identity)
     g.presentID = identity;
 }
 
+/**
+ * Presence check for the HAL.
+ *
+ * Called by the HAL presence worker, serialized with Start/Stop. Firmware
+ * preparation stays on its own thread and is retried after every cold replug.
+ *
+ * Reports nothing while the long-lived buffers are missing or quarantined,
+ * while a started session is no longer running, or while firmware preparation
+ * runs. Starts a prepare pass at most every 2 s while a device on its EEPROM
+ * image is present and no streaming thread exists.
+ *
+ * @return Registry ID of the firmware-ready device, 0 if none or not known now.
+ */
 uint64_t A8DJ_UsbPollDevice(void)
 {
     if (g.buffersQuarantined || !g.buffersReady ||
@@ -641,8 +868,18 @@ uint64_t A8DJ_UsbPollDevice(void)
     return identity;
 }
 
-// The device boots from EEPROM at bcdDevice 0x000E; the bundled image reports
-// 0x0018. Uploading it makes the device drop off the bus and come back.
+/**
+ * Uploads the bundled firmware image with FX2 vendor requests.
+ *
+ * The device boots from EEPROM at bcdDevice 0x000E; the bundled image reports
+ * 0x0018. Uploading it makes the device drop off the bus and come back.
+ *
+ * Holds the 8051 in reset through CPUCS, writes every chunk except CPUCS, then
+ * releases the reset. Opens and closes the device itself.
+ *
+ * @param dev Device interface, not open.
+ * @return 0 on success, -1 on failure.
+ */
 static int UploadFirmware(DevIf dev)
 {
     IOUSBDevRequest req = {
@@ -677,6 +914,13 @@ fail:
     return -1;
 }
 
+/**
+ * Finds the pipe of an endpoint on the interface's current alt setting.
+ *
+ * @param intf      Open interface.
+ * @param epAddress Endpoint address, bit 7 set for IN.
+ * @return Pipe index (1-based), 0 if the endpoint is not present.
+ */
 static UInt8 FindPipe(IfIf intf, uint8_t epAddress)
 {
     UInt8 n = 0;
@@ -694,6 +938,16 @@ static UInt8 FindPipe(IfIf intf, uint8_t epAddress)
     return 0;
 }
 
+/**
+ * Sends one EP1 command synchronously: the command byte and up to 63 payload bytes.
+ *
+ * Timeouts: 200 ms without data, 500 ms in total. Does not take ep1Mutex.
+ *
+ * @param cmd     EP1_CMD_* byte.
+ * @param payload Payload; may be NULL when len is 0.
+ * @param len     Payload length, 0..63.
+ * @return 0 on success, -1 on invalid arguments or a failed write.
+ */
 static int Ep1Send(uint8_t cmd, const uint8_t *payload, int len)
 {
     if (len < 0 || len > 63 || (len && !payload)) return -1;
@@ -705,6 +959,16 @@ static int Ep1Send(uint8_t cmd, const uint8_t *payload, int len)
            == KERN_SUCCESS ? 0 : -1;
 }
 
+/**
+ * Reads one EP1 IN packet synchronously.
+ *
+ * Timeouts: 200 ms without data, 800 ms in total.
+ *
+ * @param buf    Receive buffer.
+ * @param cap    Size of buf.
+ * @param outLen Receives the packet length; may be NULL.
+ * @return 0 on success, -1 on failure or timeout.
+ */
 static int Ep1Recv(uint8_t *buf, UInt32 cap, UInt32 *outLen)
 {
     UInt32 got = cap;
@@ -714,12 +978,16 @@ static int Ep1Recv(uint8_t *buf, UInt32 cap, UInt32 *outLen)
     return 0;
 }
 
-// EP1 IN carries two unrelated things: the reply to whatever command we last
-// wrote, and MIDI the device pushes on its own. A packet left over from the
-// previous session desynchronises every exchange after it -- the reply to
-// GET_DEVICE_INFO is read as the reply to AUDIO_PARAMS, which is exactly the
-// "audio-params-no-ack" this used to fail with once MIDI IN started working.
-// So empty the pipe before talking to the device.
+/**
+ * Discards stale EP1 IN packets (at most 16, 20/40 ms timeouts).
+ *
+ * EP1 IN carries two unrelated things: the reply to whatever command we last
+ * wrote, and MIDI the device pushes on its own. A packet left over from the
+ * previous session desynchronises every exchange after it -- the reply to
+ * GET_DEVICE_INFO is read as the reply to AUDIO_PARAMS, which is exactly the
+ * "audio-params-no-ack" this used to fail with once MIDI IN started working.
+ * So empty the pipe before talking to the device.
+ */
 static void Ep1Drain(void)
 {
     uint8_t scratch[512];
@@ -731,8 +999,20 @@ static void Ep1Drain(void)
     }
 }
 
-// One command and its reply, with the pipe drained first and the command byte
-// checked, so a stray packet costs one retry instead of the whole session.
+/**
+ * Sends an EP1 command and waits for its reply, up to 3 attempts.
+ *
+ * One command and its reply, with the pipe drained first and the command byte
+ * checked, so a stray packet costs one retry instead of the whole session.
+ *
+ * @param cmd     EP1_CMD_* byte.
+ * @param payload Payload; may be NULL when len is 0.
+ * @param len     Payload length, 0..63.
+ * @param reply   Receives the reply packet (reply[0] == cmd).
+ * @param cap     Size of reply.
+ * @param outLen  Receives the reply length; may be NULL.
+ * @return 0 when a reply with the matching command byte arrived, -1 otherwise.
+ */
 static int Ep1Cmd(uint8_t cmd, const uint8_t *payload, int len,
                   uint8_t *reply, UInt32 cap, UInt32 *outLen)
 {
@@ -749,6 +1029,15 @@ static int Ep1Cmd(uint8_t cmd, const uint8_t *payload, int len,
     return -1;
 }
 
+/**
+ * Maps a sample rate to its AUDIO_PARAMS rate code.
+ *
+ * Rates above A8DJ_MAX_RATE are refused first, so 192000 currently maps to -1
+ * although it has a code.
+ *
+ * @param rate Sample rate in Hz.
+ * @return Code 0..4, -1 if unsupported.
+ */
 static int RateCode(int rate)
 {
     // The packet builder has a fixed-size stack array; refuse anything it
@@ -766,6 +1055,17 @@ static int RateCode(int rate)
 
 #pragma mark - Sample conversion
 
+/**
+ * Decodes received wire frames into the capture ring.
+ *
+ * Each frame goes to its absolute position, tagged with the current clockSeed.
+ * Streaming thread.
+ *
+ * @param src        Packet data, WIRE_FRAME_BYTES per frame.
+ * @param nFrames    Frames in src.
+ * @param startFrame Absolute position of the first frame.
+ * @return Peak absolute sample value.
+ */
 static float DecodeFrames(const uint8_t *src, int nFrames, uint64_t startFrame)
 {
     float peak = 0;
@@ -798,8 +1098,17 @@ static float DecodeFrames(const uint8_t *src, int nFrames, uint64_t startFrame)
 // byte position reproduces that exactly.
 #define OUT_START_PHASE 24
 
-// src holds the sample frames this packet spans, in order; entry j is the frame
-// the block pair at wire index j carries.
+/**
+ * Encodes one OUT packet of the continuous wire byte stream.
+ *
+ * src holds the sample frames this packet spans, in order; entry j is the frame
+ * the block pair at wire index j carries.
+ *
+ * @param dst     Output bytes.
+ * @param nBytes  Packet length in bytes.
+ * @param bytePos Position of dst[0] in the continuous block stream.
+ * @param src     Source frames; at most OUT_MAX_UFRAME_FRAMES + 1 are used.
+ */
 static void EncodeStream(uint8_t *dst, int nBytes, uint64_t bytePos,
                          const Float32 (*src)[A8DJ_CHANNELS])
 {
@@ -833,6 +1142,15 @@ static void EncodeStream(uint8_t *dst, int nBytes, uint64_t bytePos,
     }
 }
 
+/**
+ * Sample frames carried by microframe n at the session rate.
+ *
+ * g.rate / 8000 frames per microframe with the remainder spread evenly; the
+ * pattern repeats every 8000 microframes (1 s).
+ *
+ * @param n Microframe counter.
+ * @return Frames in that microframe.
+ */
 static int SamplesInUframe(uint64_t n)
 {
     n %= 8000; // pattern repeats; multiplication cannot overflow on long runs
@@ -851,8 +1169,18 @@ static void MidiRxComplete(void *refcon, IOReturn result, void *arg0);
 static void LinkOnReadIo(const uint8_t *payload, size_t len);
 static void DebounceFix(void);
 
-// Called from the EP1 completion, i.e. the time-constraint streaming thread.
-// Nothing here may block or touch the filesystem.
+/**
+ * Producer side of the device-to-host MIDI ring.
+ *
+ * Called from the EP1 completion, i.e. the time-constraint streaming thread.
+ * Nothing here may block or touch the filesystem.
+ *
+ * While no stream runs, the EP1 completion runs on the link thread instead.
+ * Bytes that do not fit are dropped and counted in midiLost.
+ *
+ * @param bytes MIDI bytes.
+ * @param count Number of bytes.
+ */
 static void MidiRingPut(const uint8_t *bytes, int count)
 {
     if (!bytes || count <= 0) return;
@@ -865,6 +1193,15 @@ static void MidiRingPut(const uint8_t *bytes, int count)
     atomic_store_explicit(&g.midiHead, head + (unsigned)count, memory_order_release);
 }
 
+/**
+ * Consumer side of the MIDI ring: copies up to cap received bytes.
+ *
+ * Single consumer, the MIDI thread.
+ *
+ * @param buf Output buffer.
+ * @param cap Size of buf.
+ * @return Bytes copied, 0 if none.
+ */
 int A8DJ_UsbMidiReceive(uint8_t *buf, int cap)
 {
     if (!buf || cap <= 0) return 0;
@@ -878,14 +1215,27 @@ int A8DJ_UsbMidiReceive(uint8_t *buf, int cap)
     return (int)avail;
 }
 
-// g.running only: midiPosted drops for a moment inside every EP1 completion,
-// exactly when bytes have just landed in the ring, and sampling it there
-// would put the MIDI thread on its long idle timeout.
+/**
+ * Reports whether a streaming session runs; the MIDI thread then polls the
+ * ring every 2 ms instead of every 200 ms.
+ *
+ * g.running only: midiPosted drops for a moment inside every EP1 completion,
+ * exactly when bytes have just landed in the ring, and sampling it there
+ * would put the MIDI thread on its long idle timeout.
+ *
+ * @return Nonzero while streaming.
+ */
 int A8DJ_UsbMidiActive(void)
 {
     return g.running;
 }
 
+/**
+ * Posts the asynchronous EP1 IN read unless one is outstanding.
+ *
+ * Only while streaming or while the link is up. Called on the streaming thread
+ * or the link thread.
+ */
 static void MidiRxPost(void)
 {
     if (g.midiPosted || !(g.running || g.linkUp) || !g.intf || !g.pipeBulkIn) return;
@@ -894,6 +1244,17 @@ static void MidiRxPost(void)
     g.midiPosted = (r == kIOReturnSuccess);
 }
 
+/**
+ * Completion of the EP1 IN read: MIDI input, MIDI_WRITE ACKs, READ_IO replies.
+ *
+ * Runs on the streaming thread or, while idle, on the link thread. Reposts the
+ * read, and stops the run loop once nothing runs and no transfer or read is
+ * outstanding.
+ *
+ * @param refcon Unused.
+ * @param result IOReturn of the read.
+ * @param arg0   Number of bytes received.
+ */
 static void MidiRxComplete(void *refcon, IOReturn result, void *arg0)
 {
     (void)refcon;
@@ -925,6 +1286,16 @@ static void MidiRxComplete(void *refcon, IOReturn result, void *arg0)
         CFRunLoopStop(CFRunLoopGetCurrent());
 }
 
+/**
+ * Sends MIDI bytes to the device with one synchronous MIDI_WRITE.
+ *
+ * Holds ep1Mutex during the write, so Stop cannot retire the interface under it.
+ *
+ * @param bytes Raw MIDI bytes.
+ * @param count Number of bytes, 1..250.
+ * @return 0 on success, -1 on invalid arguments or without stream/link, -2 if
+ *         the EP1 reader is momentarily not posted or the write failed (retry).
+ */
 int A8DJ_UsbMidiSend(const uint8_t *bytes, int count)
 {
     if (!bytes || count < 1 || count > 250 || !g.inited) return -1;
@@ -966,12 +1337,20 @@ int A8DJ_UsbMidiSend(const uint8_t *bytes, int count)
 static void XferComplete(void *refcon, IOReturn result, void *arg0);
 static void SignalStart(int result);
 
-// Isochronous callbacks have to be serviced within the queue's slack, or the
-// frame number the next transfer asked for has already gone by
-// (kIOReturnIsoTooOld). Measured with a plain thread: the run loop stalls
-// 8-15 ms several times a minute, more than any sane queue depth covers, and
-// both directions fail on the same bus frame. A time-constraint policy -- the
-// same kind CoreAudio gives its own IO threads -- removes them.
+/**
+ * Puts the calling thread under a time-constraint policy.
+ *
+ * Isochronous callbacks have to be serviced within the queue's slack, or the
+ * frame number the next transfer asked for has already gone by
+ * (kIOReturnIsoTooOld). Measured with a plain thread: the run loop stalls
+ * 8-15 ms several times a minute, more than any sane queue depth covers, and
+ * both directions fail on the same bus frame. A time-constraint policy -- the
+ * same kind CoreAudio gives its own IO threads -- removes them.
+ *
+ * Computation is 25 % and the constraint 60 % of the period.
+ *
+ * @param periodMs Period in ms (one transfer).
+ */
 static void SetRealtimeThread(double periodMs)
 {
     mach_timebase_info_data_t tb;
@@ -1001,6 +1380,11 @@ static void SetRealtimeThread(double periodMs)
 // a queue that is merely full.
 #define RESYNC_FAR_FRAMES 32
 
+/**
+ * Current USB bus frame number (1 ms frames).
+ *
+ * @return Frame number, 0 if it cannot be read.
+ */
 static UInt64 BusFrameNow(void)
 {
     UInt64 f = 0;
@@ -1010,8 +1394,14 @@ static UInt64 BusFrameNow(void)
     return f;
 }
 
-// Called several times per completion on the streaming thread; the timebase
-// never changes, so compute it once. A racing first call stores the same value.
+/**
+ * mach_absolute_time ticks per second.
+ *
+ * Called several times per completion on the streaming thread; the timebase
+ * never changes, so compute it once. A racing first call stores the same value.
+ *
+ * @return Ticks per second.
+ */
 static double TicksPerSecond(void)
 {
     static _Atomic double cached;
@@ -1024,10 +1414,19 @@ static double TicksPerSecond(void)
     return v;
 }
 
-// Host time at which bus frame `frame` began. The bus frame counter runs off
-// the host controller's clock, so this does not move when our callback is
-// late -- unlike mach_absolute_time() taken inside the callback, which carried
-// every bit of scheduling jitter straight into the published clock.
+/**
+ * Host time at which bus frame `frame` began. The bus frame counter runs off
+ * the host controller's clock, so this does not move when our callback is
+ * late -- unlike mach_absolute_time() taken inside the callback, which carried
+ * every bit of scheduling jitter straight into the published clock.
+ *
+ * Also records how late this completion ran (ms) in cbLateWinMs/cbLateMaxMs.
+ * Falls back to mach_absolute_time() when the bus frame cannot be read, lies
+ * in the future or is 1000 frames or more back.
+ *
+ * @param frame Bus frame number.
+ * @return Host time in mach ticks.
+ */
 static double BusFrameHostTime(UInt64 frame)
 {
     UInt64 f = 0;
@@ -1046,11 +1445,21 @@ static double BusFrameHostTime(UInt64 frame)
     return (double)mach_absolute_time();
 }
 
-// Delay-locked loop (Adriaensen, "Using a DLL to filter time") over the pairs
-// (frames received, time they were complete). Arrival times jitter by up to a
-// microframe from the device's uneven packet sizes, and by more when the
-// bus-frame read itself is late; the loop keeps the line through them, which
-// is what CoreAudio extrapolates from between zero timestamps.
+/**
+ * Delay-locked loop (Adriaensen, "Using a DLL to filter time") over the pairs
+ * (frames received, time they were complete). Arrival times jitter by up to a
+ * microframe from the device's uneven packet sizes, and by more when the
+ * bus-frame read itself is late; the loop keeps the line through them, which
+ * is what CoreAudio extrapolates from between zero timestamps.
+ *
+ * Restarts on errors above 20 ms, clips single errors to 1 ms, uses a 4 Hz
+ * bandwidth for the first second and 1 Hz after it, and keeps the period within
+ * 0.1 % of nominal. Streaming thread only.
+ *
+ * @param pos Frames received so far.
+ * @param t   Host time (mach ticks) at which they were complete.
+ * @return Filtered host time (mach ticks) for pos.
+ */
 static uint64_t ClockObserve(uint64_t pos, double t)
 {
     if (!g.dllPrimed) {
@@ -1109,10 +1518,17 @@ static uint64_t ClockObserve(uint64_t pos, double t)
     return (uint64_t)llround(g.dllTime);
 }
 
-// The device kept converting through microframes we never read, so the
-// timeline advances by the time they covered and the ring keeps silence there.
-// Otherwise the clock falls permanently behind real time, and the drift loop
-// "corrects" that by starving the device's output FIFO.
+/**
+ * Converts lost microframes to frames, carrying the fraction across calls.
+ *
+ * The device kept converting through microframes we never read, so the
+ * timeline advances by the time they covered and the ring keeps silence there.
+ * Otherwise the clock falls permanently behind real time, and the drift loop
+ * "corrects" that by starving the device's output FIFO.
+ *
+ * @param uframes Microframes lost.
+ * @return Whole frames to advance the timeline by (also counted in inLostFrames).
+ */
 static uint64_t LostInFrames(unsigned uframes)
 {
     g.inLossCarry += (double)uframes * (double)g.rate / 8000.0;
@@ -1122,8 +1538,14 @@ static uint64_t LostInFrames(unsigned uframes)
     return n;
 }
 
-// Microframes between where a direction was scheduled to continue and where
-// it actually restarts. Capped so a garbage frame number cannot run away.
+/**
+ * Microframes between where a direction was scheduled to continue and where
+ * it actually restarts. Capped so a garbage frame number cannot run away.
+ *
+ * @param planned Bus frame (ms) the direction was planned to continue at.
+ * @param restart Bus frame (ms) it restarts at.
+ * @return Gap in microframes; 0 if restart <= planned, 80000 beyond 10000 ms.
+ */
 static unsigned GapUframes(UInt64 planned, UInt64 restart)
 {
     if (restart <= planned) return 0;
@@ -1131,19 +1553,27 @@ static unsigned GapUframes(UInt64 planned, UInt64 restart)
     return ms > 10000 ? 80000u : (unsigned)(ms * 8);
 }
 
-// The OUT side of the same thing: skip the frames that would have played in
-// the gap, so what follows stays aligned with the device and the IN clock.
+/**
+ * The OUT side of the same thing: skip the frames that would have played in
+ * the gap, so what follows stays aligned with the device and the IN clock.
+ *
+ * @param uframes Microframes to skip.
+ */
 static void SkipOutUframes(unsigned uframes)
 {
     while (uframes--) g.outFrames += (uint64_t)SamplesInUframe(g.uframeCursor++);
 }
 
-// Schedules one transfer, resynchronising to the current bus frame if the one
-// it asked for has already gone by (kIOReturnIsoTooOld). Without the retry a
-// single late callback retired that buffer permanently; once all of them had
-// gone the stream was silently dead -- output went quiet and the capture ring
-// stopped being refilled, so input read the same stale contents round and
-// round. The old 32 ms queue hid this; a 6 ms one does not.
+/**
+ * Submits one buffer at exactly the given bus frame, without retry.
+ *
+ * QueueWithResync handles a frame that has gone by.
+ *
+ * @param isInput 1 for the IN chain, 0 for OUT.
+ * @param idx     Buffer index.
+ * @param frame   Bus frame (ms) of the first microframe.
+ * @return IOReturn of the submission.
+ */
 static IOReturn IsochQueue(int isInput, int idx, UInt64 frame)
 {
     if (isInput)
@@ -1155,13 +1585,29 @@ static IOReturn IsochQueue(int isInput, int idx, UInt64 frame)
                                           XferComplete, &g.outRef[idx]);
 }
 
-// Queues buffer idx at the direction's planned frame, or at the nearest bus
-// frame that still accepts it. Returns 1 once queued; *next then holds the
-// frame used, and the skipped microframes are added to the pending gap.
-//
-// Events: a = how far the bus had already passed the planned frame (ms,
-// negative when it had not reached it yet), b = the gap the device sees in
-// microframes, c = the IOReturn of the first, failed attempt.
+/**
+ * Queues buffer idx at the direction's planned frame, or at the nearest bus
+ * frame that still accepts it. Returns 1 once queued; *next then holds the
+ * frame used, and the skipped microframes are added to the pending gap.
+ *
+ * Events: a = how far the bus had already passed the planned frame (ms,
+ * negative when it had not reached it yet), b = the gap the device sees in
+ * microframes, c = the IOReturn of the first, failed attempt.
+ *
+ * Background: this schedules one transfer, resynchronising to the current bus
+ * frame if the one it asked for has already gone by (kIOReturnIsoTooOld).
+ * Without the retry a single late callback retired that buffer permanently;
+ * once all of them had gone the stream was silently dead -- output went quiet
+ * and the capture ring stopped being refilled, so input read the same stale
+ * contents round and round. The old 32 ms queue hid this; a 6 ms one does not.
+ *
+ * Streaming thread.
+ *
+ * @param isInput 1 for the IN chain, 0 for OUT.
+ * @param idx     Buffer index.
+ * @return 1 if queued, 0 if every attempt failed (counted in submitFails,
+ *         logged as EV_SUBMIT_FAIL).
+ */
 static int QueueWithResync(int isInput, int idx)
 {
     UInt64 *next = isInput ? &g.nextIn : &g.nextOut;
@@ -1207,6 +1653,15 @@ static int QueueWithResync(int isInput, int idx)
     return 0;
 }
 
+/**
+ * Re-queues IN buffer idx at the next planned frame.
+ *
+ * Resets the frame list to full ISO_MAXPKT requests, attaches the pending gap to
+ * this transfer and advances nextIn by one transfer. Streaming thread.
+ *
+ * @param idx Buffer index.
+ * @return 1 if queued, 0 if not running, already pending or queueing failed.
+ */
 static int SubmitIn(int idx)
 {
     if (!g.running || g.inRef[idx].pending) return 0;
@@ -1233,21 +1688,27 @@ static int SubmitIn(int idx)
 // comes from IN arriving a transfer at a time.
 #define DRIFT_SLACK 2.0
 
-// Returns -1, 0 or +1: how many sample frames to add to this transfer.
-//
-// The microframe pattern in SamplesInUframe() is a function of the microframe
-// counter, so the output rate is locked to the host's USB SOF clock. The device
-// converts on its own crystal. Measured on this hardware the two differ by
-// about 46 ppm: out-read minus device grew from 192 to 247 frames over 25 s.
-// The device has to take every frame we send -- isochronous has no flow control
-// -- so its output FIFO fills until it sheds a whole microframe, 6 frames at
-// 48 kHz, roughly every 2.6 s. That is the periodic pop, and no amount of bus
-// power changes it.
-//
-// The IN stream is the device's own clock made visible, so steer by it: hold
-// (outFrames - deviceFrames) at the lead we publish. Only the packet boundaries
-// move; every sample CoreAudio wrote is still sent, in order, so the correction
-// itself is inaudible.
+/**
+ * Drift loop: decides whether this OUT transfer gets one frame more or less.
+ *
+ * Returns -1, 0 or +1: how many sample frames to add to this transfer.
+ *
+ * The microframe pattern in SamplesInUframe() is a function of the microframe
+ * counter, so the output rate is locked to the host's USB SOF clock. The device
+ * converts on its own crystal. Measured on this hardware the two differ by
+ * about 46 ppm: out-read minus device grew from 192 to 247 frames over 25 s.
+ * The device has to take every frame we send -- isochronous has no flow control
+ * -- so its output FIFO fills until it sheds a whole microframe, 6 frames at
+ * 48 kHz, roughly every 2.6 s. That is the periodic pop, and no amount of bus
+ * power changes it.
+ *
+ * The IN stream is the device's own clock made visible, so steer by it: hold
+ * (outFrames - deviceFrames) at the lead we publish. Only the packet boundaries
+ * move; every sample CoreAudio wrote is still sent, in order, so the correction
+ * itself is inaudible.
+ *
+ * @return -1, 0 or +1.
+ */
 static int DriftAdjust(void)
 {
     // Wait for the input stream to be a meaningful rate reference.
@@ -1270,12 +1731,22 @@ static int DriftAdjust(void)
     return adjust;
 }
 
-// Output starvation and "nobody is writing output" look the same from here:
-// the ring is behind. IO keeps running for input-only clients, and then every
-// microframe used to count as a starve (33,000 in an hour, margins of minus
-// four seconds). So a run of short microframes is held back: if CoreAudio
-// writes again it was a real starve and is counted; if it falls further behind
-// than a writer ever would, the output is idle and the run is discarded.
+/**
+ * Classifies one OUT microframe's margin as normal, starve or idle output.
+ *
+ * Output starvation and "nobody is writing output" look the same from here:
+ * the ring is behind. IO keeps running for input-only clients, and then every
+ * microframe used to count as a starve (33,000 in an hour, margins of minus
+ * four seconds). So a run of short microframes is held back: if CoreAudio
+ * writes again it was a real starve and is counted; if it falls further behind
+ * than a writer ever would, the output is idle and the run is discarded.
+ *
+ * Streaming thread.
+ *
+ * @param margin Frames by which CoreAudio's last write end lies beyond the frames
+ *               about to be sent; negative when it is behind.
+ * @param ready  Nonzero if those frames have been written.
+ */
 static void CountOutputMargin(long margin, int ready)
 {
     if (ready) {
@@ -1310,6 +1781,16 @@ static void CountOutputMargin(long margin, int ready)
     g.starveRun++;
 }
 
+/**
+ * Builds and queues OUT buffer idx.
+ *
+ * Applies pending gap skips and the drift correction, reads XFER_UFRAMES
+ * microframes from the playback ring (silence where CoreAudio has not written
+ * yet), encodes them and queues the transfer. Streaming thread.
+ *
+ * @param idx Buffer index.
+ * @return 1 if queued, 0 if not running, already pending or queueing failed.
+ */
 static int SubmitOut(int idx)
 {
     if (!g.running || g.outRef[idx].pending) return 0;
@@ -1395,8 +1876,13 @@ static int SubmitOut(int idx)
     return 1;
 }
 
-// Last resort: every buffer failed to go back out, so nothing will ever call
-// back again. Put the whole chain back on the bus from the current frame.
+/**
+ * Last resort: every buffer failed to go back out, so nothing will ever call
+ * back again. Put the whole chain back on the bus from the current frame.
+ *
+ * Restarts both chains RESYNC_FRAMES ahead of the bus and records the skipped
+ * time as pending gaps. Streaming thread.
+ */
 static void RearmAll(void)
 {
     if (!g.running) return;
@@ -1414,6 +1900,21 @@ static void RearmAll(void)
     MidiRxPost();
 }
 
+/**
+ * Completion of an isochronous transfer, either direction.
+ *
+ * IN: decodes the packets into the capture ring, advances the device clock
+ * (including time lost in gaps and failed packets) and publishes the filtered
+ * clock; the first frames release a waiting A8DJ_UsbStart.
+ * Both: counts errors, resubmits the buffer and any retired buffers of the same
+ * direction, and re-arms everything when nothing is in flight. After Stop it
+ * stops the run loop once all transfers and the EP1 read have drained.
+ * Streaming thread.
+ *
+ * @param refcon XferRef of the buffer.
+ * @param result IOReturn of the transfer.
+ * @param arg0   Unused.
+ */
 static void XferComplete(void *refcon, IOReturn result, void *arg0)
 {
     (void)arg0;
@@ -1509,6 +2010,11 @@ static void XferComplete(void *refcon, IOReturn result, void *arg0)
 
 #pragma mark - Streaming thread
 
+/**
+ * Hands the start result to the thread waiting in A8DJ_UsbStart or A8DJ_UsbStop.
+ *
+ * @param result 0 on success, -1 on failure.
+ */
 static void SignalStart(int result)
 {
     pthread_mutex_lock(&g.startMutex);
@@ -1518,21 +2024,26 @@ static void SignalStart(int result)
     pthread_mutex_unlock(&g.startMutex);
 }
 
+/**
+ * Checks that the pipes an alt setting needs were found.
+ *
+ * @param alt Alternate setting.
+ * @return Nonzero if both EP1 pipes exist and, for alt != 0, both isochronous pipes.
+ */
 static int PipesReady(int alt)
 {
     return g.pipeBulkOut && g.pipeBulkIn && (alt == 0 || (g.pipeIsoIn && g.pipeIsoOut));
 }
 
-// Opens the device and interface on the given alt setting, finds the pipes
-// and reads the device info. Alt 1 (isochronous endpoints) streams; alt 0 has
-// only EP1, which is all the idle link needs, without reserving bus bandwidth.
-// Returns 0, -1 on failure, -2 if the device did not answer GET_DEVICE_INFO.
 /**
  * Reads the device info, then enables the messages the device sends on its
  * own. Without AUTO_MSG the firmware ACKs writes but never answers READ_IO or
  * forwards MIDI input (sequence taken from OpenA8DJ).
  *
- * @return 0 on success, -2 if GET_DEVICE_INFO got no answer
+ * Uses the synchronous EP1 path, before the asynchronous reader is posted.
+ * The AUTO_MSG write is not checked.
+ *
+ * @return 0 on success, -2 if GET_DEVICE_INFO got no answer.
  */
 static int Handshake(void)
 {
@@ -1545,6 +2056,20 @@ static int Handshake(void)
     return 0;
 }
 
+/**
+ * Opens the device and interface on the given alt setting, finds the pipes
+ * and reads the device info. Alt 1 (isochronous endpoints) streams; alt 0 has
+ * only EP1, which is all the idle link needs, without reserving bus bandwidth.
+ *
+ * Sets the status string on failure; handles already stored in g.dev / g.intf
+ * are released by CloseInterface. A device back on its EEPROM image fails fast
+ * and clears prepDone so the next prepare uploads again. May block for about
+ * 1.7 s waiting for the interface nub after a replug.
+ *
+ * @param alt Alternate setting, 0 or 1.
+ * @return 0 on success, -1 on failure, -2 if the device did not answer
+ *         GET_DEVICE_INFO.
+ */
 static int OpenInterface(int alt)
 {
     uint16_t pid = 0, rel = 0;
@@ -1628,6 +2153,15 @@ static int OpenInterface(int alt)
     return Handshake();
 }
 
+/**
+ * Opens the interface on alt 1 and sends AUDIO_PARAMS for g.rate.
+ *
+ * AUDIO_PARAMS payload: rate code, depth code, largest packet size (LE16), 1.
+ * Runs on the streaming thread before streaming starts.
+ *
+ * @return 0 on success (a missing device-info reply is tolerated), -1 on
+ *         failure; the status string says why.
+ */
 static int OpenAndConfigure(void)
 {
     // Upstream ignored a missing device-info reply here; so does streaming.
@@ -1654,9 +2188,18 @@ static int OpenAndConfigure(void)
     return 0;
 }
 
-// Last line of defence. If every buffer somehow failed to go back on the bus,
-// no completion will ever arrive to notice it, so nothing else would restart
-// the stream -- that is the state the device used to get stuck in.
+/**
+ * Last line of defence. If every buffer somehow failed to go back on the bus,
+ * no completion will ever arrive to notice it, so nothing else would restart
+ * the stream -- that is the state the device used to get stuck in.
+ *
+ * Runs every 250 ms on the streaming thread's run loop: releases a pending
+ * start, stops the loop after Stop once everything drained, resubmits retired
+ * buffers or re-arms the chain, and reposts the EP1 reader.
+ *
+ * @param timer Unused.
+ * @param info  Unused.
+ */
 static void WatchdogFired(CFRunLoopTimerRef timer, void *info)
 {
     (void)timer; (void)info;
@@ -1682,14 +2225,18 @@ static void WatchdogFired(CFRunLoopTimerRef timer, void *info)
     if (g.running && !g.midiPosted) MidiRxPost();
 }
 
-// The streaming thread runs under a time-constraint policy, so it must not do
-// file IO. This one publishes the counters instead, once a second.
+/** Session counters, compared between monitor ticks to report per-second deltas. */
 typedef struct {
     unsigned resyncIn, resyncOut, rearms, inStarve, outStarve, lost;
     unsigned frErrIn, frErrOut, xferErrIn, xferErrOut, clockResets, outIdle;
     unsigned submitFails;
 } CounterSnapshot;
 
+/**
+ * Copies the counters MonitorTick reports as per-second deltas.
+ *
+ * @return The snapshot.
+ */
 static CounterSnapshot TakeSnapshot(void)
 {
     return (CounterSnapshot){
@@ -1698,15 +2245,30 @@ static CounterSnapshot TakeSnapshot(void)
         g.submitFails };
 }
 
+/**
+ * Seconds since the streaming session started.
+ *
+ * @param host mach time.
+ * @return Seconds, 0 if unknown or before the start.
+ */
 static double SessionSeconds(uint64_t host)
 {
     if (!g.sessionHost || host < g.sessionHost) return 0;
     return (double)(host - g.sessionHost) / TicksPerSecond();
 }
 
-// One second of diagnostics: drain the event ring into the log, then write a
-// summary line if anything happened. Lines carry wall-clock time for lining
-// up with what was heard, and stream time (t=) for lining up with each other.
+/**
+ * One second of diagnostics: drain the event ring into the log, then write a
+ * summary line if anything happened. Lines carry wall-clock time for lining
+ * up with what was heard, and stream time (t=) for lining up with each other.
+ *
+ * Also moves the per-window extremes into the gSec* values shown in the status
+ * file. Without a log only those and the snapshot are updated and pending events
+ * are discarded. Monitor thread.
+ *
+ * @param log  Event log, or NULL.
+ * @param prev Snapshot of the previous tick; updated.
+ */
 static void MonitorTick(FILE *log, CounterSnapshot *prev)
 {
     long errWin  = atomic_exchange(&g.clockErrWinUs, 0);
@@ -1794,6 +2356,19 @@ static void MonitorTick(FILE *log, CounterSnapshot *prev)
     fflush(log);
 }
 
+/**
+ * Monitor thread of one streaming session.
+ *
+ * The streaming thread runs under a time-constraint policy, so it must not do
+ * file IO. This one publishes the counters instead, once a second.
+ *
+ * Opens the event log, then about once a second ensures the MIDI ports exist,
+ * publishes the status file and runs MonitorTick until running clears. Started
+ * by StreamThread, joined by A8DJ_UsbStop.
+ *
+ * @param arg Unused.
+ * @return NULL.
+ */
 static void *MonitorThread(void *arg)
 {
     (void)arg;
@@ -1835,6 +2410,17 @@ static void *MonitorThread(void *arg)
     return NULL;
 }
 
+/**
+ * Streaming thread: configures the device, queues both transfer chains and
+ * runs the run loop for one session.
+ *
+ * Reports the start result through SignalStart; success only after the first
+ * IN frames (or the watchdog). Switches itself to a time-constraint policy
+ * before entering the run loop and returns once the loop stops.
+ *
+ * @param arg Unused.
+ * @return NULL.
+ */
 static void *StreamThread(void *arg)
 {
     (void)arg;
@@ -1934,8 +2520,17 @@ static void *StreamThread(void *arg)
 
 #pragma mark - Public API
 
-// Prepare firmware on a worker thread so StartIO does not block for USB
-// re-enumeration. Presence monitoring retries preparation on cold replug.
+/**
+ * Prepare firmware on a worker thread so StartIO does not block for USB
+ * re-enumeration. Presence monitoring retries preparation on cold replug.
+ *
+ * If the device reports bcdDevice 0x000E, uploads the firmware and waits up to
+ * 10 s (50 polls of 200 ms) for it to come back with BCD_UPLOADED. Sets prepDone
+ * and clears prepBusy when finished, whatever the outcome.
+ *
+ * @param arg Unused.
+ * @return NULL.
+ */
 static void *PrepThread(void *arg)
 {
     (void)arg;
@@ -1960,28 +2555,12 @@ static void *PrepThread(void *arg)
     return NULL;
 }
 
-// Latency profile, read once when the plug-in is initialised.
-//
-//   /Users/Shared/audio8dj.conf          (editable without sudo)
-//   /Library/Preferences/com.sawada.audio8dj.conf
-//
-// Contents are one key per line:
-//   preset=safe | mid | low | fast   (default without a file: low)
-//   (edits are picked up between sessions; see A8DJ_UsbReloadConfig)
-//   uframes=8|16|24|32     microframes per transfer
-//   nbuf=2|3|4             transfers in flight (raised until >= 3 ms queued)
-//   in_nbuf=2..8           IN reads in flight (default: nbuf). Capture latency
-//                          does not depend on it; a deeper IN queue only gives
-//                          late callbacks more room before the clock resyncs
-//   in_margin_us=N         input slack beyond one transfer (default: one transfer)
-//   out_margin_us=N        output slack beyond lead + one transfer (default 0)
-//   hw_latency_in_us=N     converter/device latency reported to apps (default 0)
-//   hw_latency_out_us=N    same, output side; set from a loopback measurement
-//
-// Read at Initialize, and again whenever the file changes while no stream is
-// running (A8DJ_UsbReloadConfig), so the latency reported to CoreAudio always
-// matches what the engine does. A change made mid-stream applies once every
-// app has stopped using the device; no coreaudiod restart is needed.
+/**
+ * Sets the transfer geometry, ignoring out-of-range values.
+ *
+ * @param uframes Microframes per transfer: a multiple of 8, 8..XFER_UFRAMES_MAX.
+ * @param nbuf    OUT transfers in flight, 2..NBUF_OUT_MAX.
+ */
 static void ApplyProfile(int uframes, int nbuf)
 {
     if (uframes >= 8 && uframes <= XFER_UFRAMES_MAX && (uframes % 8) == 0)
@@ -1991,6 +2570,12 @@ static void ApplyProfile(int uframes, int nbuf)
 }
 
 
+/**
+ * Clamps a configured time to 0..100000 us.
+ *
+ * @param us Microseconds.
+ * @return Clamped value.
+ */
 static int ClampUs(int us)
 {
     return us < 0 ? 0 : us > 100000 ? 100000 : us;
@@ -2000,18 +2585,23 @@ static int ClampUs(int us)
 #define A8DJ_CONFIG_PATHS { "/Users/Shared/audio8dj.conf", \
                             "/Library/Preferences/com.sawada.audio8dj.conf" }
 #endif
-static const char *const kConfigPaths[] = A8DJ_CONFIG_PATHS;
+static const char *const kConfigPaths[] = A8DJ_CONFIG_PATHS;  ///< Searched in order; the first existing file wins
 
-// Identity of the config file last read, so an edit can be noticed.
+/** Identity of the config file last read, so an edit can be noticed. */
 typedef struct {
     int    which;          // index into kConfigPaths, -1 if none exists
-    dev_t  dev;
-    ino_t  ino;
-    off_t  size;
-    struct timespec mtime;
+    dev_t  dev;  ///< From stat()
+    ino_t  ino;  ///< From stat()
+    off_t  size;  ///< From stat()
+    struct timespec mtime;  ///< From stat()
 } ConfigStamp;
-static ConfigStamp gConfigStamp = { -2, 0, 0, 0, {0, 0} };
+static ConfigStamp gConfigStamp = { -2, 0, 0, 0, {0, 0} };  ///< which = -2: not read yet
 
+/**
+ * Stats the config paths in order; the first that exists counts.
+ *
+ * @return Its stamp; which is -1 if no file exists.
+ */
 static ConfigStamp CurrentConfigStamp(void)
 {
     ConfigStamp st = { -1, 0, 0, 0, {0, 0} };
@@ -2028,21 +2618,39 @@ static ConfigStamp CurrentConfigStamp(void)
     return st;
 }
 
+/**
+ * Compares two config stamps.
+ *
+ * @param a Stamp.
+ * @param b Stamp.
+ * @return Nonzero if both describe the same file state.
+ */
 static int SameStamp(ConfigStamp a, ConfigStamp b)
 {
     return a.which == b.which && a.dev == b.dev && a.ino == b.ino && a.size == b.size &&
            a.mtime.tv_sec == b.mtime.tv_sec && a.mtime.tv_nsec == b.mtime.tv_nsec;
 }
 
-// Comment lines, also indented ones, carry nothing. The app parses the same way.
+/**
+ * Comment lines, also indented ones, carry nothing. The app parses the same way.
+ *
+ * @param line Config line.
+ * @return Nonzero if the first non-blank character is '#'.
+ */
 static int IsCommentLine(const char *line)
 {
     line += strspn(line, " \t");
     return *line == '#';
 }
 
-// Presets first, then individual keys, wherever they sit in the file:
-// set-latency.sh appends the preset line after any tuning keys.
+/**
+ * Applies a preset line (first pass of LoadConfig).
+ *
+ * Presets first, then individual keys, wherever they sit in the file:
+ * set-latency.sh appends the preset line after any tuning keys.
+ *
+ * @param line Config line; anything but a known preset is ignored.
+ */
 static void ApplyPreset(const char *line)
 {
     char name[16];
@@ -2057,6 +2665,13 @@ static void ApplyPreset(const char *line)
     else if (strcmp(name, "fast") == 0) { ApplyProfile(8, 3); gInMarginUs = 500; }
 }
 
+/**
+ * Applies one tuning key (second pass of LoadConfig).
+ *
+ * Unknown keys and out-of-range in_nbuf / link_alt values are ignored.
+ *
+ * @param line Config line.
+ */
 static void ApplyKey(const char *line)
 {
     int v = 0;
@@ -2071,6 +2686,37 @@ static void ApplyKey(const char *line)
     else if (sscanf(line, " link_alt = %d", &v) == 1 && (v == 0 || v == 1)) gLinkAltKey = v;
 }
 
+/**
+ * Loads the latency configuration, starting from the low profile defaults.
+ *
+ * Latency profile, read when the plug-in is initialised.
+ *
+ *   /Users/Shared/audio8dj.conf          (editable without sudo)
+ *   /Library/Preferences/com.sawada.audio8dj.conf
+ *
+ * Contents are one key per line:
+ *   preset=safe | mid | low | fast   (default without a file: low)
+ *   (edits are picked up between sessions; see A8DJ_UsbReloadConfig)
+ *   uframes=8|16|24|32     microframes per transfer
+ *   nbuf=2|3|4             transfers in flight (raised until >= 3 ms queued)
+ *   in_nbuf=2..8           IN reads in flight (default: nbuf). Capture latency
+ *                          does not depend on it; a deeper IN queue only gives
+ *                          late callbacks more room before the clock resyncs
+ *   in_margin_us=N         input slack beyond one transfer (default: one transfer)
+ *   out_margin_us=N        output slack beyond lead + one transfer (default 0)
+ *   hw_latency_in_us=N     converter/device latency reported to apps (default 0)
+ *   hw_latency_out_us=N    same, output side; set from a loopback measurement
+ *   link_alt=0|1           alt setting for the idle link (default: 0, falling
+ *                          back to 1 if the device stays silent on alt 0)
+ *
+ * Read at Initialize, and again whenever the file changes while no stream is
+ * running (A8DJ_UsbReloadConfig), so the latency reported to CoreAudio always
+ * matches what the engine does. A change made mid-stream applies once every
+ * app has stopped using the device; no coreaudiod restart is needed.
+ *
+ * Two passes: presets first, then individual keys. Afterwards nbuf and in_nbuf
+ * are raised until at least 3 ms (24 microframes) are queued per direction.
+ */
 static void LoadConfig(void)
 {
     // No file (or no preset line) means the low profile: the fastest one that
@@ -2104,10 +2750,14 @@ static void LoadConfig(void)
     while (gNbufIn * gUframes < 24 && gNbufIn < NBUF_MAX) gNbufIn++;
 }
 
-// Re-read the config if it changed, but only between sessions: the engine's
-// geometry and the offsets CoreAudio was told must never disagree mid-stream.
-// Returns nonzero when anything CoreAudio sees (offsets, latency) changed.
-// Called from the HAL presence worker, serialized with Start/Stop.
+/**
+ * Re-read the config if it changed, but only between sessions: the engine's
+ * geometry and the offsets CoreAudio was told must never disagree mid-stream.
+ * Returns nonzero when anything CoreAudio sees (offsets, latency) changed.
+ * Called from the HAL presence worker, serialized with Start/Stop.
+ *
+ * @return Nonzero if anything CoreAudio sees changed.
+ */
 int A8DJ_UsbReloadConfig(void)
 {
     if (!g.inited || g.threadValid || g.running) return 0;
@@ -2121,6 +2771,14 @@ int A8DJ_UsbReloadConfig(void)
            hi != gHwLatencyInUs || ho != gHwLatencyOutUs;
 }
 
+/**
+ * One-time initialisation plus firmware preparation in the background.
+ *
+ * First call: loads the config, creates the mutexes, allocates the rings and DMA
+ * buffers (kept for the life of the process) and creates the MIDI ports.
+ * Every call: publishes the status file, joins a finished prepare thread and
+ * starts a new one unless one runs or a pass has completed (prepDone).
+ */
 void A8DJ_UsbPrepare(void)
 {
     if (!g.inited) {
@@ -2167,6 +2825,12 @@ void A8DJ_UsbPrepare(void)
     else { g.prepBusy = 0; g.prepDone = 1; }
 }
 
+/**
+ * Releases interface and device, after switching back to alt 0.
+ *
+ * Takes ep1Mutex so no MIDI sender is inside a write. Pipe indices are left for
+ * the caller to clear.
+ */
 static void CloseInterface(void)
 {
     pthread_mutex_lock(&g.ep1Mutex);
@@ -2184,8 +2848,10 @@ static void CloseInterface(void)
     pthread_mutex_unlock(&g.ep1Mutex);
 }
 
-// Clears only what belongs to one streaming session; the rings, the mutexes and
-// the prepare state must survive.
+/**
+ * Clears only what belongs to one streaming session; the rings, the mutexes and
+ * the prepare state must survive.
+ */
 static void ResetSession(void)
 {
     g.pipeIsoIn = g.pipeIsoOut = g.pipeBulkOut = g.pipeBulkIn = 0;
@@ -2242,6 +2908,17 @@ static void ResetSession(void)
     for (int i = 0; i < NBUF_MAX; i++) g.inRef[i].gapUframes = 0;
 }
 
+/**
+ * Starts a streaming session.
+ *
+ * Takes the interface over from the idle link, resets the session state, starts
+ * the streaming thread and waits up to 5 s for its result. Fails fast while
+ * firmware preparation is pending.
+ *
+ * @param inRate Sample rate in Hz; an integer rate RateCode accepts.
+ * @return 0 on success or if already running, -1 on failure (the session is
+ *         stopped again).
+ */
 int A8DJ_UsbStart(double inRate)
 {
     if (!isfinite(inRate) || inRate < 1 || inRate > A8DJ_MAX_RATE ||
@@ -2284,6 +2961,15 @@ int A8DJ_UsbStart(double inRate)
     return result;
 }
 
+/**
+ * Stops the streaming session and closes the interface.
+ *
+ * Waits for setup to finish, lets a MIDI sender leave EP1, joins the monitor
+ * thread, aborts the pipes and waits up to 1 s for every transfer and the EP1
+ * read to complete before joining the streaming thread. Anything still
+ * outstanding quarantines the DMA buffers: no session starts again in this
+ * process.
+ */
 void A8DJ_UsbStop(void)
 {
     if (!g.inited) return;
@@ -2328,6 +3014,16 @@ void A8DJ_UsbStop(void)
     PublishStatus();
 }
 
+/**
+ * Reads the published clock anchor coherently (seqlock reader, up to 8 attempts).
+ *
+ * @param outFrames   Receives the device frame count; may be NULL.
+ * @param outHostTime Receives the mach host time of that count; may be NULL.
+ * @param outSeed     Receives clockSeed + 1, which changes whenever the timeline
+ *                    restarts; may be NULL.
+ * @return 1 with a coherent anchor; 0 while not running, before the first device
+ *         frame, or if no coherent read succeeded.
+ */
 int A8DJ_UsbGetClock(uint64_t *outFrames, uint64_t *outHostTime, uint64_t *outSeed)
 {
     if (!g.running || g.startPending) return 0;
@@ -2348,6 +3044,17 @@ int A8DJ_UsbGetClock(uint64_t *outFrames, uint64_t *outHostTime, uint64_t *outSe
     return 0;
 }
 
+/**
+ * Copies capture frames at absolute positions for the HAL IO cycle.
+ *
+ * Frames not received in this session read as silence. After the first second
+ * it tracks the input margin and counts reads past the received frames
+ * (inStarve). HAL IO thread.
+ *
+ * @param outBuf       Receives inFrames interleaved frames of A8DJ_CHANNELS.
+ * @param inStartFrame Absolute position of the first frame.
+ * @param inFrames     Number of frames.
+ */
 void A8DJ_UsbReadCapture(Float32 *outBuf, uint64_t inStartFrame, uint32_t inFrames)
 {
     if (!outBuf) return;
@@ -2380,6 +3087,17 @@ void A8DJ_UsbReadCapture(Float32 *outBuf, uint64_t inStartFrame, uint32_t inFram
     }
 }
 
+/**
+ * Stores playback frames at absolute positions for the OUT chain.
+ *
+ * Ignored while no session runs. Then publishes the write watermark
+ * (lastWriteFrame/End/Frames) that SubmitOut uses to detect starvation.
+ * HAL IO thread.
+ *
+ * @param inBuf        inFrames interleaved frames of A8DJ_CHANNELS.
+ * @param inStartFrame Absolute position of the first frame.
+ * @param inFrames     Number of frames.
+ */
 void A8DJ_UsbWritePlayback(const Float32 *inBuf, uint64_t inStartFrame, uint32_t inFrames)
 {
     if (!inBuf || !g.playback || !g.playbackSlots || !g.running ||

@@ -1,9 +1,14 @@
 import AppKit
 
 /// Every individual setting: ground lifts, lock, latency keys, diagnostics.
+///
+/// The window is built lazily on first ``show()`` and kept (not released) when closed.
 final class SettingsWindow: NSObject, NSTextFieldDelegate {
+    /// Profile menu title for "no preset" (custom values).
     private static let custom = "eigene"
+    /// Keys a preset sets; editing one of them switches the profile menu to ``custom``.
     private static let profileKeys: Set<String> = ["uframes", "nbuf", "in_margin_us"]
+    /// UI labels for the latency keys.
     private static let labels: [String: String] = [
         "uframes": "Transfergröße (Mikroframes, 8 = 1 ms)",
         "nbuf": "Transfers in Flug (OUT)",
@@ -13,28 +18,36 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
         "hw_latency_in_us": "HW-Latenz melden, Eingang (µs)",
         "hw_latency_out_us": "HW-Latenz melden, Ausgang (µs)",
     ]
+    /// Boolean control keys with their checkbox titles.
     private static let lifts = [("liftVinyl", "Ground Lift bei TC Vinyl"), ("liftCdLine", "Ground Lift bei TC CD/Line"),
                                 ("liftPhono", "Ground Lift bei Phono"), ("lock", "Schalter am Gerät sperren")]
+    /// LaunchAgent that starts the app at login; its presence is the checkbox state.
     private static let agentPath = NSHomeDirectory() + "/Library/LaunchAgents/de.hn-worx.a8dj.app.plist"
 
     private let driver: DriverClient
     private var window: NSWindow?
+    /// Checkboxes by control key.
     private var checks: [String: NSButton] = [:]
+    /// Text fields by latency key; empty means the driver default.
     private var fields: [String: NSTextField] = [:]
+    /// Preset menu: ``ConfigFile/presets`` plus ``custom``.
     private let profile = NSPopUpButton()
     private let diagnostics = NSTextField(labelWithString: "")
     private let loopbackOutput = NSTextView()
     private let loopbackButton = NSButton(title: "Loopback-Test…", target: nil, action: nil)
     private let adoptButton = NSButton(title: "Als HW-Latenz übernehmen", target: nil, action: nil)
     private let loginCheck = NSButton(checkboxWithTitle: "Beim Anmelden starten", target: nil, action: nil)
+    /// Hardware latency from the last successful loopback run, ready to adopt.
     private var measured: (inUs: Int, outUs: Int)?
     private var loopbackRunning = false
 
+    /// - Parameter driver: Shared client used for control and status access.
     init(driver: DriverClient) {
         self.driver = driver
         super.init()
     }
 
+    /// Builds the window if needed, reloads the config file and brings the window to front.
     func show() {
         if window == nil { build() }
         loadLatency()
@@ -43,6 +56,11 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
         window?.makeKeyAndOrderFront(nil)
     }
 
+    /// Updates checkboxes, diagnostics and the loopback button from the driver.
+    ///
+    /// Does nothing while the window is hidden. Checkboxes are disabled until the
+    /// driver reports "known"; the loopback test is only offered while the device
+    /// is connected and not streaming.
     func refresh() {
         guard let window, window.isVisible else { return }
         let control = driver.control()
@@ -62,6 +80,7 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
             && status["streaming"] as? Bool != true
     }
 
+    /// Creates the window with its sections: inputs, latency, diagnostics, login item.
     private func build() {
         let stack = NSStackView()
         stack.orientation = .vertical
@@ -127,12 +146,20 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
         self.window = window
     }
 
+    /// Creates a bold section heading.
+    ///
+    /// - Parameter text: Heading text.
+    /// - Returns: The label.
     private func heading(_ text: String) -> NSTextField {
         let label = NSTextField(labelWithString: text)
         label.font = .boldSystemFont(ofSize: 13)
         return label
     }
 
+    /// Creates a gray, wrapping hint label.
+    ///
+    /// - Parameter text: Hint text.
+    /// - Returns: The label.
     private func note(_ text: String) -> NSTextField {
         let label = NSTextField(wrappingLabelWithString: text)
         label.textColor = .secondaryLabelColor
@@ -140,18 +167,28 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
         return label
     }
 
+    /// Creates a row with a fixed-width label followed by a control.
+    ///
+    /// - Parameters:
+    ///   - title: Label text.
+    ///   - control: View placed to the right of the label.
+    /// - Returns: The horizontal stack.
     private func row(_ title: String, _ control: NSView) -> NSStackView {
         let label = NSTextField(labelWithString: title)
         label.widthAnchor.constraint(equalToConstant: 260).isActive = true
         return NSStackView(views: [label, control])
     }
 
+    /// Sends a checkbox change to the driver; beeps if the driver rejects it.
+    ///
+    /// - Parameter sender: Checkbox whose identifier is the control key.
     @objc private func toggleControl(_ sender: NSButton) {
         guard let key = sender.identifier?.rawValue else { return }
         if driver.setControl([key: sender.state == .on]) != noErr { NSSound.beep() }
         refresh()
     }
 
+    /// Fills the latency fields and the profile menu from the config file.
     private func loadLatency() {
         let config = ConfigFile.load().config
         for (key, field) in fields { field.stringValue = config.values[key].map(String.init) ?? "" }
@@ -160,11 +197,18 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
         profile.selectItem(withTitle: ConfigFile.presets.contains(name) ? name : Self.custom)
     }
 
+    /// Fills the preset-controlled fields with the chosen preset's values.
+    ///
+    /// Of those fields, the ones the preset does not set are cleared; choosing
+    /// ``custom`` changes nothing.
     @objc private func selectProfile() {
         guard let name = profile.titleOfSelectedItem, let values = ConfigFile.profile(name) else { return }
         for key in Self.profileKeys { fields[key]?.stringValue = values[key].map(String.init) ?? "" }
     }
 
+    /// Switches the profile menu to ``custom`` when a preset-controlled field is edited.
+    ///
+    /// - Parameter notification: Text change notification of a latency field.
     func controlTextDidChange(_ notification: Notification) {
         guard let field = notification.object as? NSTextField,
               let key = fields.first(where: { $0.value === field })?.key,
@@ -172,6 +216,10 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
         profile.selectItem(withTitle: Self.custom)
     }
 
+    /// Validates the latency fields and writes them with the selected preset to the config file.
+    ///
+    /// Empty fields are omitted; a non-integer or negative value shows an alert
+    /// and saves nothing.
     @objc private func saveLatency() {
         var values: [String: Int] = [:]
         for (key, field) in fields where !field.stringValue.isEmpty {
@@ -190,10 +238,16 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
         }
     }
 
+    /// Opens the driver's event log (/tmp/a8dj-events.log) in the default app.
     @objc private func openLog() {
         NSWorkspace.shared.open(URL(fileURLWithPath: "/tmp/a8dj-events.log"))
     }
 
+    /// Runs /usr/local/bin/a8dj-loopback (outputs 7/8 to inputs 7/8, 10 s) and shows its output.
+    ///
+    /// The process runs asynchronously; on exit the output is parsed with
+    /// ``ConfigFile/hwLatencyUs(fromLoopbackOutput:)`` and the adopt button is
+    /// enabled if a value was found.
     @objc private func runLoopback() {
         loopbackRunning = true
         measured = nil
@@ -226,12 +280,17 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
         }
     }
 
+    /// Copies the measured latency into the hw_latency fields (saved with the next save).
     @objc private func adoptMeasurement() {
         guard let measured else { return }
         fields["hw_latency_in_us"]?.stringValue = String(measured.inUs)
         fields["hw_latency_out_us"]?.stringValue = String(measured.outUs)
     }
 
+    /// Writes or removes the login LaunchAgent at ``agentPath``.
+    ///
+    /// The agent opens this app bundle at login in the Aqua session. If writing
+    /// fails, the checkbox is reset and an alert is shown.
     @objc private func toggleLogin() {
         if loginCheck.state == .on {
             let plist: [String: Any] = [
@@ -254,6 +313,9 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
         }
     }
 
+    /// Shows a modal alert.
+    ///
+    /// - Parameter text: Message text.
     private func alert(_ text: String) {
         let alert = NSAlert()
         alert.messageText = text

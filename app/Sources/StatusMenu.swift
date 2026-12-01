@@ -2,15 +2,20 @@ import AppKit
 
 /// Menu bar item: status line, input mode, settings.
 final class StatusMenu: NSObject, NSMenuDelegate {
+    /// Driver "mode" values with their menu titles.
     static let modes = [(0, "Timecode Vinyl"), (1, "Timecode CD / Line"), (2, "Phono")]
 
     private let driver = DriverClient()
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    /// Rebuilt on every opening by ``menuNeedsUpdate(_:)``.
     private let menu = NSMenu()
     private lazy var settings = SettingsWindow(driver: driver)
+    /// Sum of resync and starvation counters at the last refresh; -1 before the first one.
     private var lastTroubleCount = -1
+    /// When that sum last grew.
     private var lastTrouble = Date.distantPast
 
+    /// Installs the status item and refreshes it on driver changes and once per second.
     override init() {
         super.init()
         menu.delegate = self
@@ -23,6 +28,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     /// Gray: no device. Green: connected. Yellow: dropouts or resyncs in the last
     /// 10 s, or another program holds the device.
+    ///
+    /// Also refreshes the settings window, which ignores the call while hidden.
     private func refresh() {
         let status = driver.status()
         var color = NSColor.systemGray
@@ -40,6 +47,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         settings.refresh()
     }
 
+    /// Rebuilds the menu: status line, optional foreign-client warning, input
+    /// modes (disabled while the driver does not know the mode), settings, quit.
+    ///
+    /// - Parameter menu: The menu about to open.
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         menu.addItem(disabled(statusLine()))
@@ -65,6 +76,9 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         menu.addItem(NSMenuItem(title: "Beenden", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
     }
 
+    /// Builds the first menu line: sample rate, latency profile, MIDI state and dropout count.
+    ///
+    /// - Returns: The status text, or a "not connected" line.
     private func statusLine() -> String {
         guard let s = driver.status(), s["connected"] as? Bool == true else { return "Audio 8 DJ nicht verbunden" }
         let rate = Double((s["rate"] as? Int) ?? 0) / 1000
@@ -75,17 +89,25 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         return String(format: "Verbunden · %g kHz · %@ · %@ · %d Aussetzer", rate, profile, midi, drops)
     }
 
+    /// Creates a disabled, informational menu item.
+    ///
+    /// - Parameter title: Item text.
+    /// - Returns: The item.
     private func disabled(_ title: String) -> NSMenuItem {
         let entry = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         entry.isEnabled = false
         return entry
     }
 
+    /// Sends the chosen input mode to the driver; beeps if the driver rejects it.
+    ///
+    /// - Parameter sender: Mode menu item whose tag holds the mode value.
     @objc private func selectMode(_ sender: NSMenuItem) {
         let result = driver.setControl(["mode": sender.tag])
         if result != noErr { NSSound.beep() }
     }
 
+    /// Shows the settings window.
     @objc private func openSettings() {
         settings.show()
     }

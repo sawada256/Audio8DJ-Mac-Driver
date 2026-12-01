@@ -14,7 +14,9 @@ static int captures, playbacks;
 static int restartAllowed;
 static int timingChanges;
 static int linkUps, linkDowns, polls, controlChanges, controlSets;
+/** No-op work item; dispatch_sync_f() with it waits until gNotifyQueue has drained. */
 static void Flush(void *u) { (void)u; } // a rate change restarts USB under running clients
+/** Reads a UInt32 global property through the driver's GetPropertyData and asserts it succeeds. */
 static UInt32 Scalar(AudioObjectID object, AudioObjectPropertySelector selector)
 {
     AudioObjectPropertyAddress a = { selector, kAudioObjectPropertyScopeGlobal, 0 };
@@ -24,6 +26,7 @@ static UInt32 Scalar(AudioObjectID object, AudioObjectPropertySelector selector)
     assert(size == sizeof(result));
     return result;
 }
+/** Host PropertiesChanged stub: asserts no driver lock is held and counts notifications by kind. */
 static OSStatus Changed(AudioServerPlugInHostRef host, AudioObjectID object,
                         UInt32 count, const AudioObjectPropertyAddress *addresses)
 {
@@ -49,6 +52,7 @@ static OSStatus Changed(AudioServerPlugInHostRef host, AudioObjectID object,
     return 0;
 }
 static int timingRequests;
+/** Host RequestDeviceConfigurationChange stub: action 1 counts a timing request, any other action records a requested rate. */
 static OSStatus Request(AudioServerPlugInHostRef h, AudioObjectID o, UInt64 action, void *info)
 {
     (void)h; (void)o; (void)info;
@@ -56,11 +60,13 @@ static OSStatus Request(AudioServerPlugInHostRef h, AudioObjectID o, UInt64 acti
     requestedRate = action;
     return requestResult;
 }
+/** Fake USB backend: the A8DJ_Usb* functions below stand in for usb_engine.c and record calls in the counters above. */
 void A8DJ_UsbPrepare(void) {}
 uint64_t A8DJ_UsbPollDevice(void) { return deviceID; }
 static int configChanged, reloads;
 int A8DJ_UsbReloadConfig(void) { reloads++; int c = configChanged; configChanged = 0; return c; }
 int A8DJ_UsbStart(double rate) { (void)rate; starts++; return startFailure; }
+/** Fake stop: asserts properties stay reachable during teardown and the device no longer reports running. */
 void A8DJ_UsbStop(void)
 {
     // USB teardown can be slow: properties/clock state must remain accessible.
@@ -95,10 +101,12 @@ uint16_t A8DJ_UsbFirmwareVersion(void) { return 0x0018; }
 void A8DJ_UsbGetStats(A8DJ_Stats *out) { *out = (A8DJ_Stats){ .streaming = 1, .midi = 1, .resyncsIn = 3, .uframes = 8 }; }
 void A8DJ_UsbControlHistory(char *buf, size_t cap) { snprintf(buf, cap, "-5ms poll+1ms 00 02 03 01 02 00\n"); }
 
+/** Builds a global-scope, main-element address for a selector. */
 static AudioObjectPropertyAddress Custom(AudioObjectPropertySelector selector)
 {
     return (AudioObjectPropertyAddress){ selector, kAudioObjectPropertyScopeGlobal, 0 };
 }
+/** Reads a CFDictionary device property through the driver and asserts size and type; the caller releases it. */
 static CFDictionaryRef GetDict(AudioObjectPropertySelector selector)
 {
     AudioObjectPropertyAddress a = Custom(selector);
@@ -111,6 +119,7 @@ static CFDictionaryRef GetDict(AudioObjectPropertySelector selector)
     assert(CFGetTypeID(d) == CFDictionaryGetTypeID());
     return d;
 }
+/** Returns a boolean or integer dictionary entry as int; asserts the key exists. */
 static int DictInt(CFDictionaryRef d, const char *key)
 {
     CFStringRef k = CFStringCreateWithCString(NULL, key, kCFStringEncodingUTF8);
@@ -122,17 +131,20 @@ static int DictInt(CFDictionaryRef d, const char *key)
     assert(CFNumberGetValue(v, kCFNumberIntType, &n));
     return n;
 }
+/** Writes a property list to the device's control property through the driver. */
 static OSStatus SetControl(CFPropertyListRef value)
 {
     AudioObjectPropertyAddress a = Custom(kA8DJPropertyControl);
     return Audio8DJ_SetPropertyData(gDriverRef, kObjectID_Device, 0, &a, 0, NULL, sizeof(value), &value);
 }
+/** Creates a one-entry dictionary {"mode": mode}; the caller releases it. */
 static CFDictionaryRef ModeDict(CFTypeRef mode)
 {
     const void *k[] = { CFSTR("mode") }, *v[] = { mode };
     return CFDictionaryCreate(NULL, k, v, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
 }
 
+/** Setting a mode applies its lift preset, explicit lifts override it, and the read-back includes known and raw bytes. */
 static void TestControlPropertyRoundTrip(void)
 {
     control = (A8DJ_Control){ .mode = 0, .liftVinyl = true, .lock = true };
@@ -159,6 +171,7 @@ static void TestControlPropertyRoundTrip(void)
     assert(Audio8DJ_IsPropertySettable(gDriverRef, kObjectID_Device, 0, &a, &settable) == 0 && settable);
 }
 
+/** Invalid mode values, wrong types and wrong sizes are rejected without reaching the backend. */
 static void TestControlPropertyRejectsBadInput(void)
 {
     int sets = controlSets, seven = 7;
@@ -177,6 +190,7 @@ static void TestControlPropertyRejectsBadInput(void)
     assert(controlSets == sets);
 }
 
+/** A control write is refused while the device state is unknown. */
 static void TestControlPropertyNeedsKnownState(void)
 {
     // Building on an unknown state would silently clear the lock and lifts.
@@ -189,6 +203,7 @@ static void TestControlPropertyNeedsKnownState(void)
     controlKnown = 1;
 }
 
+/** The status property contains every expected key with backend values and is read-only. */
 static void TestStatusProperty(void)
 {
     CFDictionaryRef d = GetDict(kA8DJPropertyStatus);
@@ -203,6 +218,7 @@ static void TestStatusProperty(void)
     assert(Audio8DJ_IsPropertySettable(gDriverRef, kObjectID_Device, 0, &a, &settable) == 0 && !settable);
 }
 
+/** The device advertises exactly the control and status properties as CFPropertyList custom properties. */
 static void TestCustomPropertyInfoList(void)
 {
     AudioObjectPropertyAddress a = Custom(kAudioObjectPropertyCustomPropertyInfoList);
@@ -215,6 +231,7 @@ static void TestCustomPropertyInfoList(void)
     assert(info[0].mPropertyDataType == kAudioServerPlugInCustomPropertyDataTypeCFPropertyList);
 }
 
+/** Asserts device list, owned objects, UID translation and IsAlive all agree with the expected presence. */
 static void CheckPresence(Boolean present)
 {
     const AudioObjectPropertySelector selectors[] = {
@@ -248,6 +265,7 @@ static void CheckPresence(Boolean present)
     assert(id == (present ? kObjectID_Device : kAudioObjectUnknown));
     assert(Scalar(kObjectID_Device, kAudioDevicePropertyDeviceIsAlive) == present);
 }
+/** Zero timestamps follow the backend clock, IO rejects bad times and inactive streams, and stream formats are validated. */
 static void TestClockAndIO(void)
 {
     gIORunningCount = 1;
@@ -306,6 +324,7 @@ static void TestClockAndIO(void)
                                    0, NULL, sizeof(format), &format) == kAudioDeviceUnsupportedFormatError);
 }
 
+/** Runs the client, presence, start/stop, rate change and property scenarios against the real HAL entry points. */
 int main(void)
 {
     AudioServerPlugInHostInterface host = { .PropertiesChanged = Changed,

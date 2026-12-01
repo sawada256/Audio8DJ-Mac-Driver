@@ -1,3 +1,12 @@
+/**
+ * @file midi_transport_test.c
+ * @brief Tests for the MIDI output queue (midi_queue.h) and the safe FIFO,
+ * status and log file openers (midi_fifo.h, status_file.h).
+ *
+ * Covers partial consumption, capacity, cursor wrap, two concurrent producers,
+ * and refusal of regular files, symlinks, hard links and FIFOs where they do
+ * not belong.
+ */
 #include <assert.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -6,6 +15,7 @@
 #include "../plugin/midi_queue.h"
 #include "../plugin/status_file.h"
 static A8DJ_MidiQueue q = {.mutex = PTHREAD_MUTEX_INITIALIZER};
+/** Producer thread: pushes 5000 four-byte words tagged with the prefix passed as context. */
 static void *ProducePackets(void *context)
 {
     uint32_t prefix = (uint32_t)(uintptr_t)context;
@@ -15,6 +25,7 @@ static void *ProducePackets(void *context)
     }
     return NULL;
 }
+/** Runs the queue and file handling checks; asserts abort on failure. */
 int main(void)
 {
     uint8_t data[1024], out[1024];

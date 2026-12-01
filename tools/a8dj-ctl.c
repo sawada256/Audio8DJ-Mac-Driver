@@ -1,15 +1,21 @@
-// a8dj-ctl — read and switch the hn Audio 8 DJ input controls from Terminal.
-//
-// Talks to the installed driver through its custom CoreAudio properties
-// ('hnCT' control, 'hnST' status); the driver owns the USB interface.
-//
-//   a8dj-ctl status
-//   a8dj-ctl get
-//   a8dj-ctl raw
-//   a8dj-ctl set mode=tc-vinyl|tc-cd|phono [liftVinyl=0|1] [liftCdLine=0|1] [liftPhono=0|1] [lock=0|1]
-//   a8dj-ctl watch
-//   a8dj-ctl midiloop      (MIDI OUT cabled to MIDI IN, no audio app needed)
-//   a8dj-ctl usb           (interfaces/endpoints per alt setting; read-only, no open)
+/**
+ * @file a8dj-ctl.c
+ * @brief Read and switch the hn Audio 8 DJ input controls from Terminal.
+ *
+ * Talks to the installed driver through its custom CoreAudio properties
+ * ('hnCT' control, 'hnST' status); the driver owns the USB interface.
+ *
+ *   a8dj-ctl status
+ *   a8dj-ctl get
+ *   a8dj-ctl raw
+ *   a8dj-ctl set mode=tc-vinyl|tc-cd|phono [liftVinyl=0|1] [liftCdLine=0|1] [liftPhono=0|1] [lock=0|1]
+ *   a8dj-ctl watch
+ *   a8dj-ctl midiloop      (MIDI OUT cabled to MIDI IN, no audio app needed)
+ *   a8dj-ctl usb           (interfaces/endpoints per alt setting; read-only, no open)
+ *
+ * Exit codes: 0 success, 1 runtime failure (device, property or USB access),
+ * 2 usage error.
+ */
 
 #include <CoreAudio/CoreAudio.h>
 #include <CoreMIDI/CoreMIDI.h>
@@ -27,6 +33,12 @@
 #define kA8DJPropertyControl 'hnCT'
 #define kA8DJPropertyStatus  'hnST'
 
+/**
+ * Looks up the driver's CoreAudio device by its UID (kDeviceUID).
+ *
+ * @return The device's AudioObjectID, or kAudioObjectUnknown if the UID is
+ *         not published or the lookup fails.
+ */
 static AudioObjectID FindDevice(void)
 {
     AudioObjectPropertyAddress a = { kAudioHardwarePropertyTranslateUIDToDevice,
@@ -39,6 +51,13 @@ static AudioObjectID FindDevice(void)
     return dev;
 }
 
+/**
+ * Reads a dictionary-valued global property from the device.
+ *
+ * @param dev      Device to query.
+ * @param selector Property selector, e.g. kA8DJPropertyControl or kA8DJPropertyStatus.
+ * @return The dictionary (caller releases it), or NULL if the property cannot be read.
+ */
 static CFDictionaryRef CopyDict(AudioObjectID dev, AudioObjectPropertySelector selector)
 {
     AudioObjectPropertyAddress a = { selector, kAudioObjectPropertyScopeGlobal,
@@ -49,6 +68,17 @@ static CFDictionaryRef CopyDict(AudioObjectID dev, AudioObjectPropertySelector s
     return d;
 }
 
+/**
+ * Prints one dictionary entry as "key value" on stdout.
+ *
+ * Handles CFBoolean and CFNumber (as integers), CFData (hex bytes) and
+ * CFString; a string ending in a newline is printed as a block below the key.
+ * Other value types are skipped silently.
+ *
+ * @param key     Entry key (CFStringRef).
+ * @param value   Entry value.
+ * @param context Unused; matches the CFDictionaryApplierFunction signature.
+ */
 static void PrintEntry(const void *key, const void *value, void *context)
 {
     (void)context;
@@ -73,6 +103,13 @@ static void PrintEntry(const void *key, const void *value, void *context)
     }
 }
 
+/**
+ * Prints all entries of a dictionary sorted by key.
+ *
+ * Only the first 64 entries are printed.
+ *
+ * @param d Dictionary with CFString keys.
+ */
 static void PrintSorted(CFDictionaryRef d)
 {
     CFIndex n = CFDictionaryGetCount(d);
@@ -88,6 +125,15 @@ static void PrintSorted(CFDictionaryRef d)
     for (CFIndex i = 0; i < n; i++) PrintEntry(keys[i], values[i], NULL);
 }
 
+/**
+ * Reads a driver property dictionary and prints it.
+ *
+ * @param dev      Device to query.
+ * @param selector kA8DJPropertyControl or kA8DJPropertyStatus.
+ * @param rawOnly  Non-zero prints only the "known" and "raw" entries;
+ *                 zero prints every entry sorted by key.
+ * @return 0 on success, 1 if the property is not readable.
+ */
 static int Show(AudioObjectID dev, AudioObjectPropertySelector selector, int rawOnly)
 {
     CFDictionaryRef d = CopyDict(dev, selector);
@@ -104,6 +150,12 @@ static int Show(AudioObjectID dev, AudioObjectPropertySelector selector, int raw
     return 0;
 }
 
+/**
+ * Maps an input mode name or number to the driver's mode value.
+ *
+ * @param v "tc-vinyl" or "0", "tc-cd", "line" or "1", "phono" or "2".
+ * @return 0, 1 or 2, or -1 for an unknown name.
+ */
 static int ParseMode(const char *v)
 {
     if (strcmp(v, "tc-vinyl") == 0 || strcmp(v, "0") == 0) return 0;
@@ -112,6 +164,19 @@ static int ParseMode(const char *v)
     return -1;
 }
 
+/**
+ * Writes control settings given as key=value arguments, then prints the result.
+ *
+ * Accepted keys are "mode" (see ParseMode()) and the booleans liftVinyl,
+ * liftCdLine, liftPhono and lock (any non-zero integer is true). Only the
+ * given keys are sent to the driver in one dictionary.
+ *
+ * @param dev  Device to write to.
+ * @param argc Number of key=value arguments.
+ * @param argv The key=value arguments.
+ * @return 0 on success, 1 if the driver rejects the write or the read-back
+ *         fails, 2 for a malformed argument, bad mode or unknown key.
+ */
 static int Set(AudioObjectID dev, int argc, char **argv)
 {
     CFMutableDictionaryRef d = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks,
@@ -151,6 +216,15 @@ static int Set(AudioObjectID dev, int argc, char **argv)
     return Show(dev, kA8DJPropertyControl, 0);
 }
 
+/**
+ * Property listener: prints a timestamp line and the current control dictionary.
+ *
+ * @param dev Device whose property changed.
+ * @param n   Number of addresses (unused).
+ * @param a   Changed addresses (unused).
+ * @param ctx Listener context (unused).
+ * @return Always noErr.
+ */
 static OSStatus Changed(AudioObjectID dev, UInt32 n, const AudioObjectPropertyAddress *a, void *ctx)
 {
     (void)n; (void)a; (void)ctx;
@@ -163,6 +237,13 @@ static OSStatus Changed(AudioObjectID dev, UInt32 n, const AudioObjectPropertyAd
     return noErr;
 }
 
+/**
+ * Prints the control dictionary now and again on every change until killed.
+ *
+ * @param dev Device to watch.
+ * @return 1 if the listener cannot be installed; otherwise does not return
+ *         (dispatch_main()).
+ */
 static int Watch(AudioObjectID dev)
 {
     AudioObjectPropertyAddress a = { kA8DJPropertyControl, kAudioObjectPropertyScopeGlobal,
@@ -177,8 +258,16 @@ static int Watch(AudioObjectID dev)
     dispatch_main();
 }
 
+/** Number of note-on C4 (90 3C) messages received back by MidiLoop(). */
 static volatile int gEchoes;
 
+/**
+ * CoreMIDI read callback for MidiLoop(): counts every "90 3C" note-on.
+ *
+ * @param list Received packets.
+ * @param ref  Port reference context (unused).
+ * @param src  Source connection context (unused).
+ */
 static void MidiRead(const MIDIPacketList *list, void *ref, void *src)
 {
     (void)ref; (void)src;
@@ -188,6 +277,13 @@ static void MidiRead(const MIDIPacketList *list, void *ref, void *src)
             if (p->data[b] == 0x90 && p->data[b + 1] == 0x3c) gEchoes++;
 }
 
+/**
+ * Finds a CoreMIDI source or destination by its exact name.
+ *
+ * @param source Non-zero searches sources, zero searches destinations.
+ * @param name   Endpoint name to match.
+ * @return The endpoint, or 0 if none has that name.
+ */
 static MIDIEndpointRef FindEndpoint(int source, const char *name)
 {
     ItemCount n = source ? MIDIGetNumberOfSources() : MIDIGetNumberOfDestinations();
@@ -204,7 +300,14 @@ static MIDIEndpointRef FindEndpoint(int source, const char *name)
     return 0;
 }
 
-// Ten note-ons out, counts how many come back through the cable.
+/**
+ * MIDI loopback test: ten note-ons out, counts how many come back through the cable.
+ *
+ * Sends through the "hn Audio 8 DJ MIDI Out" port of a8dj-midid 50 ms apart,
+ * then waits 300 ms for stragglers on "hn Audio 8 DJ MIDI In".
+ *
+ * @return 0 if all ten notes came back, 1 otherwise or if the ports are missing.
+ */
 static int MidiLoop(void)
 {
     MIDIEndpointRef in = FindEndpoint(1, "hn Audio 8 DJ MIDI In");
@@ -230,10 +333,16 @@ static int MidiLoop(void)
     return gEchoes == 10 ? 0 : 1;
 }
 
-// Lists every alternate setting with its endpoints from the configuration
-// descriptor. Reading the descriptor does not open the device, so this works
-// while the driver owns it. Answers whether EP1 (MIDI/control) exists on alt
-// setting 0, which would let the idle link avoid reserving isochronous bandwidth.
+/**
+ * Lists every alternate setting with its endpoints from the configuration descriptor.
+ *
+ * Reading the descriptor does not open the device, so this works while the
+ * driver owns it. Answers whether EP1 (MIDI/control) exists on alt setting 0,
+ * which would let the idle link avoid reserving isochronous bandwidth.
+ *
+ * @return 0 on success, 1 if the device (17cc:1978) is not on the bus or its
+ *         descriptor cannot be read.
+ */
 static int UsbDescriptors(void)
 {
     CFMutableDictionaryRef match = IOServiceMatching(kIOUSBDeviceClassName);
@@ -282,6 +391,11 @@ static int UsbDescriptors(void)
     return 0;
 }
 
+/**
+ * Prints the usage text to stderr.
+ *
+ * @return Always 2 (usage error exit code).
+ */
 static int Usage(void)
 {
     fprintf(stderr,
@@ -290,6 +404,17 @@ static int Usage(void)
     return 2;
 }
 
+/**
+ * Dispatches the subcommand.
+ *
+ * "midiloop" and "usb" run without the CoreAudio device; all other commands
+ * need it.
+ *
+ * @param argc Argument count.
+ * @param argv Subcommand and its arguments.
+ * @return The subcommand's exit code; 1 if the device is not found, 2 for a
+ *         missing or unknown subcommand.
+ */
 int main(int argc, char **argv)
 {
     if (argc < 2) return Usage();

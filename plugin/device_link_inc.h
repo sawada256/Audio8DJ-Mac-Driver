@@ -1,23 +1,39 @@
-// device_link_inc.h — keeps MIDI and the input controls alive without audio.
-//
-// Included at the end of usb_engine.c (it needs the engine's private state).
-// Upstream only opens the USB interface for a streaming session, so MIDI died
-// whenever no app played audio. The link opens the same interface while the
-// device is present and idle, posts the EP1 reader and runs its completions on
-// an ordinary (not time-constraint) thread. A8DJ_UsbStart takes it down before
-// the streaming session opens the interface itself.
-//
+/**
+ * @file device_link_inc.h
+ * @brief Keeps MIDI and the input controls alive without audio.
+ *
+ * Included at the end of usb_engine.c (it needs the engine's private state).
+ * Upstream only opens the USB interface for a streaming session, so MIDI died
+ * whenever no app played audio. The link opens the same interface while the
+ * device is present and idle, posts the EP1 reader and runs its completions on
+ * an ordinary (not time-constraint) thread. A8DJ_UsbStart takes it down before
+ * the streaming session opens the interface itself.
+ *
+ * Also holds the input control state (READ_IO / WRITE_IO), the front-panel
+ * switch debounce, the change history, the state file and A8DJ_UsbGetStats.
+ * Public functions are documented in usb_engine.h.
+ */
+
 // ponytail: link re-established on next presence tick (<=250 ms MIDI gap after
 // StopIO); bring it up inline in StopIO if that gap matters.
 
+/** Clock in mach ticks; tests override it. */
 #ifndef A8DJ_NOW
 #define A8DJ_NOW() mach_absolute_time()
 #endif
 
+/** Persisted control state, one A8DJ_ControlFormat line; tests override it. */
 #ifndef A8DJ_STATE_PATH
 #define A8DJ_STATE_PATH "/Users/Shared/hn-audio8dj.state"
 #endif
 
+/**
+ * Packs the control bytes into one integer (byte i at bits 8*i) so they can be
+ * stored atomically.
+ *
+ * @param raw Control bytes.
+ * @return Packed value.
+ */
 static uint64_t PackControl(const uint8_t raw[A8DJ_CONTROL_BYTES])
 {
     uint64_t v = 0;
@@ -25,6 +41,12 @@ static uint64_t PackControl(const uint8_t raw[A8DJ_CONTROL_BYTES])
     return v;
 }
 
+/**
+ * Inverse of PackControl.
+ *
+ * @param v   Packed value.
+ * @param raw Receives the control bytes.
+ */
 static void UnpackControl(uint64_t v, uint8_t raw[A8DJ_CONTROL_BYTES])
 {
     for (int i = 0; i < A8DJ_CONTROL_BYTES; i++) raw[i] = (uint8_t)(v >> (8 * i));
@@ -32,11 +54,17 @@ static void UnpackControl(uint64_t v, uint8_t raw[A8DJ_CONTROL_BYTES])
 
 // Recent control state changes, for diagnosing the front-panel switch.
 // ponytail: unsynchronised ring, a reader can see a torn entry; diagnostics only.
-#define CTL_HISTORY 16u
-static struct { uint64_t at, packed, sincePoll; } gCtlHistory[CTL_HISTORY];
-static _Atomic unsigned gCtlHistoryHead;
-static _Atomic uint64_t gLastPollSent;
+#define CTL_HISTORY 16u   ///< Entries kept in gCtlHistory.
+static struct { uint64_t at, packed, sincePoll; } gCtlHistory[CTL_HISTORY];   ///< change time (ticks), packed bytes, ticks since the last READ_IO poll
+static _Atomic unsigned gCtlHistoryHead;   ///< total entries written; next index is head % CTL_HISTORY
+static _Atomic uint64_t gLastPollSent;     ///< tick of the last READ_IO sent by A8DJ_UsbControlPoll
 
+/**
+ * Converts milliseconds to mach ticks.
+ *
+ * @param ms Milliseconds.
+ * @return Ticks.
+ */
 static uint64_t MsToTicks(uint64_t ms)
 {
     static mach_timebase_info_data_t tb;
@@ -48,12 +76,19 @@ static uint64_t MsToTicks(uint64_t ms)
 // a repeat ~260 ms later as extra presses, so one press can cycle the mode
 // several times. The first mode change after DEBOUNCE_MS of quiet is the press;
 // every change inside the window extends it and is undone with WRITE_IO.
-#define DEBOUNCE_MS 400
+#define DEBOUNCE_MS 400   ///< Quiet time that separates two presses, in ms.
 static _Atomic int      gDebMode;     // mode accepted for the current press
 static _Atomic uint64_t gDebUntil;    // end of the window, in mach ticks
 static _Atomic int      gDebFix;      // device is off gDebMode; write it back
 
-/** Stores a control state and records it if it changed. No IO. */
+/**
+ * Stores a control state and records it if it changed. No IO.
+ *
+ * Sets ctlKnown, and on a change (or the first store) bumps ctlGen and adds a
+ * history entry. Safe on the EP1 completion thread.
+ *
+ * @param raw Control bytes.
+ */
 static void StoreControl(const uint8_t raw[A8DJ_CONTROL_BYTES])
 {
     uint64_t v = PackControl(raw);
@@ -69,7 +104,16 @@ static void StoreControl(const uint8_t raw[A8DJ_CONTROL_BYTES])
     }
 }
 
-// EP1 completion context (time-constraint thread while streaming): no IO.
+/**
+ * Handles a READ_IO reply: stores the state and runs the switch debounce.
+ *
+ * EP1 completion context (time-constraint thread while streaming): no IO.
+ * A mode change after DEBOUNCE_MS of quiet is accepted as a new press; any
+ * change that leaves the accepted mode flags it for DebounceFix.
+ *
+ * @param payload Reply payload after the command byte.
+ * @param len     Payload length; replies shorter than A8DJ_CONTROL_BYTES are ignored.
+ */
 static void LinkOnReadIo(const uint8_t *payload, size_t len)
 {
     if (len < A8DJ_CONTROL_BYTES) return;
@@ -85,7 +129,11 @@ static void LinkOnReadIo(const uint8_t *payload, size_t len)
 
 static int LinkSend(uint8_t cmd, const uint8_t *payload, int len);
 
-/** Writes the accepted mode back if the switch bounced past it. Not on the RT thread. */
+/**
+ * Writes the accepted mode back if the switch bounced past it. Not on the RT thread.
+ *
+ * On a failed send the flag stays set and the next call retries.
+ */
 static void DebounceFix(void)
 {
     if (!gDebFix || !g.ctlKnown) return;
@@ -100,6 +148,7 @@ static void DebounceFix(void)
 /**
  * Formats the recent state changes, oldest first, one per line:
  * age in ms, ms since the last READ_IO poll, raw control bytes.
+ * See usb_engine.h.
  */
 void A8DJ_UsbControlHistory(char *buf, size_t cap)
 {
@@ -125,8 +174,16 @@ void A8DJ_UsbControlHistory(char *buf, size_t cap)
     }
 }
 
-// One EP1 command without waiting for a reply; replies arrive through
-// MidiRxComplete. Same rules as A8DJ_UsbMidiSend: -1 no link, -2 transient.
+/**
+ * Sends one EP1 command without waiting for a reply; replies arrive through
+ * MidiRxComplete. Holds ep1Mutex for the write.
+ *
+ * @param cmd     EP1 command byte.
+ * @param payload Command payload, may be NULL if @p len is 0.
+ * @param len     Payload length.
+ * @return Same rules as A8DJ_UsbMidiSend: 0 sent, -1 no link or stream,
+ *         -2 transient (EP1 reader not posted, or the send failed).
+ */
 static int LinkSend(uint8_t cmd, const uint8_t *payload, int len)
 {
     pthread_mutex_lock(&g.ep1Mutex);
@@ -144,6 +201,14 @@ static int LinkSend(uint8_t cmd, const uint8_t *payload, int len)
     return rc;
 }
 
+/**
+ * LinkSend, retrying transient failures every 2 ms for about 40 ms. Blocks.
+ *
+ * @param cmd     EP1 command byte.
+ * @param payload Command payload.
+ * @param len     Payload length.
+ * @return Result of the last LinkSend attempt.
+ */
 static int LinkSendRetry(uint8_t cmd, const uint8_t *payload, int len)
 {
     int rc = LinkSend(cmd, payload, len);
@@ -154,6 +219,12 @@ static int LinkSendRetry(uint8_t cmd, const uint8_t *payload, int len)
     return rc;
 }
 
+/**
+ * Remembers @p c as the saved state and writes it to A8DJ_STATE_PATH.
+ * Sets the engine status if the file cannot be opened safely.
+ *
+ * @param c State to save.
+ */
 static void SaveControl(A8DJ_Control c)
 {
     g.ctlSaved = c;
@@ -167,6 +238,10 @@ static void SaveControl(A8DJ_Control c)
     fclose(f);
 }
 
+/**
+ * Reads the saved state from A8DJ_STATE_PATH once; later calls do nothing.
+ * A missing or malformed file leaves no saved state.
+ */
 static void LoadSavedControl(void)
 {
     if (g.ctlSavedLoaded) return;
@@ -178,13 +253,23 @@ static void LoadSavedControl(void)
     fclose(f);
 }
 
-// Backoff for LinkUp after a failed open, so a device held by other software
-// is not hammered with SetConfiguration while gIOMutex is held.
+/**
+ * Backoff for LinkUp after a failed open, so a device held by other software
+ * is not hammered with SetConfiguration while gIOMutex is held.
+ *
+ * @param now Current CFAbsoluteTime.
+ * @return Nonzero if the backoff has expired.
+ */
 static int LinkMayTry(double now)
 {
     return now >= g.linkRetryAt;
 }
 
+/**
+ * Records a failed link attempt: backoff starts at 2 s and doubles up to 30 s.
+ *
+ * @param now Current CFAbsoluteTime.
+ */
 static void LinkFailed(double now)
 {
     g.linkBackoff = g.linkBackoff <= 0 ? 2.0 : g.linkBackoff * 2;
@@ -192,22 +277,39 @@ static void LinkFailed(double now)
     g.linkRetryAt = now + g.linkBackoff;
 }
 
+/** Clears the link backoff. */
 static void LinkSucceeded(void)
 {
     g.linkBackoff = 0;
     g.linkRetryAt = 0;
 }
 
-// Reposts a reader that failed earlier. Runs on the link thread, so it can
-// never race the repost inside MidiRxComplete.
+/**
+ * Reposts a reader that failed earlier. Runs on the link thread, so it can
+ * never race the repost inside MidiRxComplete.
+ *
+ * CFRunLoopTimer callback, fired every 250 ms.
+ *
+ * @param timer Unused.
+ * @param info  Unused.
+ */
 static void LinkRepost(CFRunLoopTimerRef timer, void *info)
 {
     (void)timer; (void)info;
     if (g.linkUp && !g.midiPosted) MidiRxPost();
 }
 
-// Every EP1 reader post, completion and the final abort happen on this thread,
-// so once linkUp is cleared nothing can post a new read behind the abort.
+/**
+ * Link thread body: runs the interface's async event source until linkUp is
+ * cleared.
+ *
+ * Every EP1 reader post, completion and the final abort happen on this thread,
+ * so once linkUp is cleared nothing can post a new read behind the abort.
+ * Signals linkReady on startCond after the first reader post.
+ *
+ * @param arg The interface's CFRunLoopSourceRef; released on exit.
+ * @return NULL.
+ */
 static void *LinkThread(void *arg)
 {
     CFRunLoopSourceRef src = arg;
@@ -245,7 +347,15 @@ static void *LinkThread(void *arg)
     return NULL;
 }
 
-// Starts the link thread on an already opened interface. Takes ownership of src.
+/**
+ * Starts the link thread on an already opened interface. Takes ownership of src.
+ *
+ * Waits until the thread has posted the first EP1 read.
+ *
+ * @param src Async event source of the opened interface.
+ * @return 0 if the reader is posted; -1 if the thread could not be created or
+ *         the post failed (the caller then takes the link down).
+ */
 static int LinkStart(CFRunLoopSourceRef src)
 {
     g.linkRunLoop = NULL;
@@ -263,6 +373,7 @@ static int LinkStart(CFRunLoopSourceRef src)
     return g.midiPosted ? 0 : -1;
 }
 
+/** See usb_engine.h. Also loads the saved control state and sends a first READ_IO. */
 void A8DJ_UsbLinkUp(void)
 {
     if (!g.inited || g.buffersQuarantined || g.linkUp || g.linkValid ||
@@ -292,6 +403,7 @@ void A8DJ_UsbLinkUp(void)
     LinkSend(EP1_CMD_READ_IO, NULL, 0);
 }
 
+/** See usb_engine.h. */
 void A8DJ_UsbLinkDown(void)
 {
     if (!g.linkUp && !g.linkValid) return;
@@ -316,11 +428,13 @@ void A8DJ_UsbLinkDown(void)
     g.pipeBulkIn = g.pipeBulkOut = g.pipeIsoIn = g.pipeIsoOut = 0;
 }
 
+/** See usb_engine.h. */
 int A8DJ_UsbLinkActive(void)
 {
     return g.linkUp && g.midiPosted;
 }
 
+/** See usb_engine.h. */
 int A8DJ_UsbControlGet(A8DJ_Control *out)
 {
     if (!out || !g.ctlKnown) return -1;
@@ -330,6 +444,7 @@ int A8DJ_UsbControlGet(A8DJ_Control *out)
     return 0;
 }
 
+/** See usb_engine.h. */
 int A8DJ_UsbControlGetRaw(uint8_t raw[A8DJ_CONTROL_BYTES])
 {
     if (!raw || !g.ctlKnown) return -1;
@@ -337,6 +452,7 @@ int A8DJ_UsbControlGetRaw(uint8_t raw[A8DJ_CONTROL_BYTES])
     return 0;
 }
 
+/** See usb_engine.h. */
 int A8DJ_UsbControlSet(A8DJ_Control c)
 {
     if (!A8DJ_ControlValid(c)) return -1;
@@ -352,12 +468,20 @@ int A8DJ_UsbControlSet(A8DJ_Control c)
     return 0;
 }
 
+/**
+ * Compares the driver-owned fields of two control states.
+ *
+ * @param a First state.
+ * @param b Second state.
+ * @return Nonzero if equal.
+ */
 static int SameControl(A8DJ_Control a, A8DJ_Control b)
 {
     return a.mode == b.mode && a.liftVinyl == b.liftVinyl && a.liftCdLine == b.liftCdLine &&
            a.liftPhono == b.liftPhono && a.lock == b.lock;
 }
 
+/** See usb_engine.h. */
 void A8DJ_UsbControlPoll(void)
 {
     if (!(g.running || g.linkUp)) return;
@@ -394,16 +518,19 @@ void A8DJ_UsbControlPoll(void)
     if (LinkSend(EP1_CMD_READ_IO, NULL, 0) == 0) gLastPollSent = A8DJ_NOW();
 }
 
+/** See usb_engine.h. */
 unsigned A8DJ_UsbControlGeneration(void)
 {
     return g.ctlGen;
 }
 
+/** See usb_engine.h. */
 uint16_t A8DJ_UsbFirmwareVersion(void)
 {
     return g.fwVersion;
 }
 
+/** See usb_engine.h. */
 void A8DJ_UsbGetStats(A8DJ_Stats *out)
 {
     if (!out) return;

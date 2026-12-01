@@ -1,18 +1,21 @@
-// a8dj-loopback — measure the Audio 8 DJ through a physical loopback cable.
-//
-// Plays a test signal on one output pair and records an input pair through
-// the driver, then reports:
-//   * round-trip latency: the hardware path (sample time out -> sample time
-//     in) and what an app actually waits (adds both safety offsets and two
-//     buffers, taken from the IOProc's own timestamps);
-//   * dropouts: a steady sine is demodulated millisecond by millisecond, and
-//     any millisecond whose level or phase jumps is counted;
-//   * frequency response: white noise, cross-spectrum / auto-spectrum
-//     (Welch), relative to 1 kHz, with coherence so cable noise is visible.
-//
-// Usage: a8dj-loopback [--out 7] [--in 7] [--buffer 64] [--seconds 30]
-//                      [--rate 48000] [--level -12] [--wav file.raw]
-// Channels are 1-based; the pair (n, n+1) is driven. Build: scripts/build.sh
+/**
+ * @file a8dj-loopback.c
+ * @brief Measure the Audio 8 DJ through a physical loopback cable.
+ *
+ * Plays a test signal on one output pair and records an input pair through
+ * the driver, then reports:
+ *   * round-trip latency: the hardware path (sample time out -> sample time
+ *     in) and what an app actually waits (adds both safety offsets and two
+ *     buffers, taken from the IOProc's own timestamps);
+ *   * dropouts: a steady sine is demodulated millisecond by millisecond, and
+ *     any millisecond whose level or phase jumps is counted;
+ *   * frequency response: white noise, cross-spectrum / auto-spectrum
+ *     (Welch), relative to 1 kHz, with coherence so cable noise is visible.
+ *
+ * Usage: a8dj-loopback [--out 7] [--in 7] [--buffer 64] [--seconds 30]
+ *                      [--rate 48000] [--level -12] [--wav file.raw]
+ * Channels are 1-based; the pair (n, n+1) is driven. Build: scripts/build.sh
+ */
 
 #include <Accelerate/Accelerate.h>
 #include <CoreAudio/CoreAudio.h>
@@ -23,6 +26,7 @@
 #include <string.h>
 #include <unistd.h>
 
+/** Interleaved channels per frame in the first input and output buffer (mBuffers[0]). */
 #define CH 8
 
 static AudioObjectID gDev;
@@ -46,13 +50,25 @@ static UInt32 gBufferFrames;
 #define T_NOISE    10.0    // 4.0 .. 14.0: white noise
 #define F_SINE     997.0   // after that: steady sine
 
+/** State of the noise generator; fixed seed, so every run sends the same signal. */
 static uint32_t gLcg = 0x12345678u;
+
+/**
+ * Returns the next white noise sample from a linear congruential generator.
+ *
+ * @return Sample in [-1, 1).
+ */
 static float Noise(void)
 {
     gLcg = gLcg * 1664525u + 1013904223u;
     return ((float)(gLcg >> 8) / 8388608.0f - 1.0f);
 }
 
+/**
+ * Fills gRef with the signal plan: silence, noise bursts, white noise, then the sine.
+ *
+ * Uses gTotal, gRate and gLevel, so call it after those are set.
+ */
 static void BuildSignal(void)
 {
     size_t clicksEnd = (size_t)((T_SETTLE + T_CLICKS) * gRate);
@@ -74,6 +90,23 @@ static void BuildSignal(void)
     }
 }
 
+/**
+ * Device IOProc: plays gRef on the output pair and records the input pair.
+ *
+ * Both directions are indexed by sample time relative to gBase (the first
+ * output frame), so gRef[i] and gRec[i] share one timeline. Also counts
+ * cycles, sample time jumps in either direction and the output-minus-input
+ * time gap, and sets gDone half a second after the signal ends.
+ *
+ * @param dev     Device (unused).
+ * @param now     Current time (unused).
+ * @param inData  Recorded input, CH interleaved channels.
+ * @param inTime  Sample time of the first input frame.
+ * @param outData Output buffer to fill, CH interleaved channels.
+ * @param outTime Sample time of the first output frame.
+ * @param ctx     Client data (unused).
+ * @return Always noErr.
+ */
 static OSStatus IOProc(AudioObjectID dev, const AudioTimeStamp *now,
                        const AudioBufferList *inData, const AudioTimeStamp *inTime,
                        AudioBufferList *outData, const AudioTimeStamp *outTime, void *ctx)
@@ -117,6 +150,15 @@ static OSStatus IOProc(AudioObjectID dev, const AudioTimeStamp *now,
     return noErr;
 }
 
+/**
+ * Listener for kAudioDeviceProcessorOverload: counts overloads.
+ *
+ * @param o Device (unused).
+ * @param n Number of addresses (unused).
+ * @param a Changed addresses (unused).
+ * @param c Listener context (unused).
+ * @return Always noErr.
+ */
 static OSStatus Overload(AudioObjectID o, UInt32 n, const AudioObjectPropertyAddress *a, void *c)
 {
     (void)o; (void)n; (void)a; (void)c;
@@ -124,6 +166,11 @@ static OSStatus Overload(AudioObjectID o, UInt32 n, const AudioObjectPropertyAdd
     return noErr;
 }
 
+/**
+ * Finds the driver's device (UID "hnAudio8DJ:0") among the first 64 CoreAudio devices.
+ *
+ * @return The device's AudioObjectID, or kAudioObjectUnknown if not found.
+ */
 static AudioObjectID FindDevice(void)
 {
     AudioObjectPropertyAddress a = { kAudioHardwarePropertyDevices,
@@ -148,6 +195,13 @@ static AudioObjectID FindDevice(void)
     return kAudioObjectUnknown;
 }
 
+/**
+ * Reads a UInt32 property of gDev on element main.
+ *
+ * @param sel   Property selector.
+ * @param scope Property scope.
+ * @return The value, or 0 if the read fails.
+ */
 static UInt32 GetU32(AudioObjectPropertySelector sel, AudioObjectPropertyScope scope)
 {
     AudioObjectPropertyAddress a = { sel, scope, kAudioObjectPropertyElementMain };
@@ -158,10 +212,22 @@ static UInt32 GetU32(AudioObjectPropertySelector sel, AudioObjectPropertyScope s
 
 #pragma mark - Analysis
 
-// Lag (in frames) of rec relative to ref over [from, to), searched
-// -minLag..maxLag. It can be negative: the published input timeline counts a
-// frame when it reaches the host, so the input clock runs a little behind the
-// moment the converter sampled it.
+/**
+ * Lag (in frames) of rec relative to ref over [from, to), searched -minLag..maxLag.
+ *
+ * It can be negative: the published input timeline counts a frame when it
+ * reaches the host, so the input clock runs a little behind the moment the
+ * converter sampled it. The lag with the largest absolute cross-correlation
+ * of gRef and gRec wins.
+ *
+ * @param from    First reference frame of the window.
+ * @param to      End of the window (exclusive).
+ * @param minLag  Most negative lag to try, given as a positive number.
+ * @param maxLag  Largest lag to try (exclusive).
+ * @param outPeak If not NULL, receives the correlation at the best lag
+ *                normalized by the reference energy (about 1.0 for unity gain).
+ * @return The best lag in frames.
+ */
 static long FindLag(size_t from, size_t to, long minLag, long maxLag, double *outPeak)
 {
     long best = 0; double bestV = 0, energy = 0;
@@ -176,6 +242,18 @@ static long FindLag(size_t from, size_t to, long minLag, long maxLag, double *ou
     return best;
 }
 
+/**
+ * Prints the frequency response and coherence of the white noise section.
+ *
+ * Welch estimate with 8192-point Hann windows at 50 % overlap; gain is
+ * |Sxy| / Sxx per bin, averaged over a band of plus or minus one semitone
+ * around each listed frequency and normalized to 1 kHz. Also prints the first
+ * -3 dB point above 1 kHz.
+ *
+ * @param from First reference frame of the noise window.
+ * @param to   End of the window (exclusive).
+ * @param lag  Hardware lag from FindLag(); gRec is read at index + lag.
+ */
 static void Response(size_t from, size_t to, long lag)
 {
     const int N = 8192, log2n = 13;
@@ -238,8 +316,19 @@ static void Response(size_t from, size_t to, long lag)
     free(pxx); free(pyy); free(sxr); free(sxi);
 }
 
-// Demodulate the sine one millisecond at a time against the reference; a
-// dropout, a repeated or skipped chunk, all show as a level or phase step.
+/**
+ * Demodulate the sine one millisecond at a time against the reference.
+ *
+ * A dropout, a repeated or skipped chunk, all show as a level or phase step.
+ * A block counts as disturbed when its level differs from the mean by more
+ * than 1 dB or its phase by more than 10 degrees; consecutive disturbed blocks
+ * count as one event, and the first ten events are printed. Blocks containing
+ * frames no IOProc delivered are counted as missing.
+ *
+ * @param from First reference frame of the sine window.
+ * @param to   End of the window (exclusive).
+ * @param lag  Hardware lag from FindLag(); gRec is read at index + lag.
+ */
 static void Dropouts(size_t from, size_t to, long lag)
 {
     size_t blk = (size_t)(gRate / 1000);
@@ -289,6 +378,18 @@ static void Dropouts(size_t from, size_t to, long lag)
     free(amp); free(ph); free(missing);
 }
 
+/**
+ * Parses options, runs the measurement and prints latency, response and dropout results.
+ *
+ * Sets the device's sample rate (waiting up to 4 s for it to apply) and buffer
+ * size, plays and records the whole signal, then analyses the recording.
+ * --seconds is raised to at least 19 s so every signal section fits.
+ *
+ * @param argc Argument count.
+ * @param argv Options as "--name value" pairs (see file header).
+ * @return 0 on success, 1 if the device is missing, the rate cannot be set or
+ *         IO cannot start, 2 for an unknown option or bad channel.
+ */
 int main(int argc, char **argv)
 {
     UInt32 buffer = 64;

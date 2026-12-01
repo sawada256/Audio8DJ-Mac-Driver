@@ -1,4 +1,7 @@
-// Shared FIFO opening policy for the HAL host and the user MIDI agent.
+/**
+ * @file midi_fifo.h
+ * @brief Shared FIFO opening policy for the HAL host and the user MIDI agent.
+ */
 #ifndef A8DJ_MIDI_FIFO_H
 #define A8DJ_MIDI_FIFO_H
 #include <errno.h>
@@ -6,6 +9,17 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+/**
+ * Creates (if needed) and opens a MIDI FIFO in /tmp.
+ *
+ * Opens O_RDWR | O_NONBLOCK so both ends always exist: no ENXIO while the
+ * peer is not running and no SIGPIPE when it exits. Refuses symlinks and
+ * anything that is not a FIFO, and makes the FIFO world read/writable only if
+ * this process owns it.
+ *
+ * @param path FIFO path.
+ * @return Open descriptor, or -1 with errno set (EINVAL if @p path is not a FIFO).
+ */
 static inline int A8DJ_OpenMidiFifo(const char *path)
 {
     if (mkfifo(path, 0666) != 0 && errno != EEXIST) return -1;

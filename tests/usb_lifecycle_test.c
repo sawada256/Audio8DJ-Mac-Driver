@@ -1,11 +1,22 @@
+/**
+ * @file usb_lifecycle_test.c
+ * @brief Unit tests for plugin/usb_engine.c with faked IOKit interfaces.
+ *
+ * Covers start/stop cancellation, MIDI and isochronous buffer ownership,
+ * clock and ring buffer handling, resync and recovery, diagnostics, latency
+ * config and presets, the idle EP1 link, control state restore and switch
+ * debounce. `--probe` instead runs a registry-only device lookup.
+ */
 #include <assert.h>
 #include <stdio.h>
 // Keep status/config IO local to this test, not the installed driver's files.
 static FILE *TestOpen(const char *path, const char *mode)
 { (void)path; (void)mode; return tmpfile(); }
 static const char *lastStatusPath;
+/** Status file opener: records the requested path and returns a temporary file. */
 static FILE *TestStatusOpen(const char *path) { lastStatusPath = path; return tmpfile(); }
 #define A8DJ_STATUS_OPEN TestStatusOpen
+/** Event log opener: returns a temporary file. */
 static FILE *TestLogOpen(const char *path, off_t max) { (void)path; (void)max; return tmpfile(); }
 #define A8DJ_LOG_OPEN TestLogOpen
 #define fopen TestOpen
@@ -19,6 +30,7 @@ static uint64_t testNow, freeClock;
 #include "../plugin/usb_engine.c"
 #undef fopen
 
+/** Fake setup thread: waits until Start is cancelled, then reports failure. */
 static void *DelayedSetup(void *unused)
 {
     (void)unused;
@@ -34,6 +46,7 @@ static void *DelayedSetup(void *unused)
     return NULL;
 }
 static int reads, writes;
+/** Fake ReadPipeAsync: counts posted reads, never completes them. */
 static IOReturn FakeRead(void *self, UInt8 pipe, void *buf, UInt32 size,
                          IOAsyncCallback1 callback, void *refcon)
 {
@@ -41,6 +54,7 @@ static IOReturn FakeRead(void *self, UInt8 pipe, void *buf, UInt32 size,
     reads++;
     return kIOReturnSuccess;
 }
+/** Fake WritePipeTO: counts writes. */
 static IOReturn FakeWrite(void *self, UInt8 pipe, void *buf, UInt32 size, UInt32 a, UInt32 b)
 {
     (void)self; (void)pipe; (void)buf; (void)size; (void)a; (void)b;
@@ -48,6 +62,7 @@ static IOReturn FakeWrite(void *self, UInt8 pipe, void *buf, UInt32 size, UInt32
     return kIOReturnSuccess;
 }
 static _Atomic int senderEntered;
+/** Thread that sends a note while the interface is being retired; the send must fail. */
 static void *WaitingSender(void *unused)
 {
     (void)unused;
@@ -56,6 +71,7 @@ static void *WaitingSender(void *unused)
     assert(A8DJ_UsbMidiSend(note, sizeof(note)) == -1);
     return NULL;
 }
+/** One EP1 read in flight at a time, receive bounds, sends after retirement fail, quarantine blocks Start. */
 static void TestMidiOwnership(void)
 {
     IOUSBInterfaceInterface182 table = { .ReadPipeAsync = FakeRead, .WritePipeTO = FakeWrite };
@@ -97,6 +113,7 @@ static void TestMidiOwnership(void)
 }
 
 static int isoReads, isoWrites;
+/** Fake isochronous submit: counts input and output submissions. */
 static IOReturn FakeIso(void *self, UInt8 pipe, void *buffer, UInt64 start, UInt32 frames,
                         IOUSBIsocFrame *list, IOAsyncCallback1 cb, void *refcon)
 {
@@ -105,6 +122,7 @@ static IOReturn FakeIso(void *self, UInt8 pipe, void *buffer, UInt64 start, UInt
     if (ref->isInput) isoReads++; else isoWrites++;
     return kIOReturnSuccess;
 }
+/** Busy slots are not resubmitted, the watchdog recovers idle slots, bad packet lengths stay bounded. */
 static void TestIsoOwnership(void)
 {
     IOUSBInterfaceInterface182 table = { .ReadIsochPipeAsync = FakeIso, .WriteIsochPipeAsync = FakeIso };
@@ -153,6 +171,7 @@ static void TestIsoOwnership(void)
 }
 
 static _Atomic int clockDone;
+/** Thread that publishes 200000 clock points for the coherence check. */
 static void *ClockWriter(void *unused)
 {
     (void)unused;
@@ -160,6 +179,7 @@ static void *ClockWriter(void *unused)
     clockDone = 1;
     return NULL;
 }
+/** Wire encoding matches captured bytes, capture/playback ring bounds hold, clock reads stay coherent under concurrent writes. */
 static void TestAudioAndClock(void)
 {
     g.capture = calloc(RING_FRAMES * A8DJ_CHANNELS, sizeof(Float32));
@@ -296,6 +316,7 @@ static IOReturn ScriptedIso(void *self, UInt8 pipe, void *buffer, UInt64 start, 
     if (start > isoMaxFrame) return kIOReturnIsoTooNew;
     return start < isoMinFrame ? kIOReturnIsoTooOld : kIOReturnSuccess;
 }
+/** Fake GetBusFrameNumber: reports busNow. */
 static IOReturn FakeBusFrame(void *self, UInt64 *frame, AbsoluteTime *at)
 {
     (void)self;
@@ -546,6 +567,7 @@ static void TestMargins(void)
 static uint8_t lastWrite[64];
 static UInt32 lastWriteLen;
 static int linkWrites, aborts, closes;
+/** Fake WritePipeTO: counts link writes and keeps a copy of the last one. */
 static IOReturn RecordWrite(void *self, UInt8 pipe, void *buf, UInt32 size, UInt32 a, UInt32 b)
 {
     (void)self; (void)pipe; (void)a; (void)b;
@@ -554,6 +576,7 @@ static IOReturn RecordWrite(void *self, UInt8 pipe, void *buf, UInt32 size, UInt
     memcpy(lastWrite, buf, lastWriteLen);
     return kIOReturnSuccess;
 }
+/** Fake AbortPipe: counts aborts and marks the EP1 read as completed. */
 static IOReturn CountAbort(void *self, UInt8 pipe)
 {
     (void)self; (void)pipe;
@@ -561,6 +584,7 @@ static IOReturn CountAbort(void *self, UInt8 pipe)
     g.midiPosted = 0;           // the aborted read completes
     return kIOReturnSuccess;
 }
+/** Fake SetAlternateInterface, USBInterfaceClose (counts closes) and Release. */
 static IOReturn FakeAlt(void *self, UInt8 alt) { (void)self; (void)alt; return kIOReturnSuccess; }
 static IOReturn FakeClose(void *self) { (void)self; closes++; return kIOReturnSuccess; }
 static ULONG FakeRelease(void *self) { (void)self; return 0; }
@@ -581,6 +605,7 @@ static void FakeLinkUp(void)
     MidiRxPost();
 }
 
+/** MIDI works in both directions over the idle link without a streaming session. */
 static void TestMidiWithoutStreaming(void)
 {
     int before = reads;
@@ -598,6 +623,7 @@ static void TestMidiWithoutStreaming(void)
     assert(A8DJ_UsbLinkActive());
 }
 
+/** A READ_IO reply updates the control state (not the MIDI ring) and bumps the generation only on change. */
 static void TestReadIoDispatch(void)
 {
     FakeLinkUp();
@@ -618,6 +644,7 @@ static void TestReadIoDispatch(void)
     assert(A8DJ_UsbControlGetRaw(raw) == 0 && raw[0] == 2 && raw[3] == 1);
 }
 
+/** A control set sends one WRITE_IO with the encoded state; invalid modes and a missing link are refused. */
 static void TestControlSetWrites(void)
 {
     FakeLinkUp();
@@ -634,6 +661,7 @@ static void TestControlSetWrites(void)
     assert(A8DJ_UsbControlSet((A8DJ_Control){ .mode = 0 }) == -1);   // no link
 }
 
+/** A saved state is written once on restore; without one the device's state is kept and remembered. */
 static void TestControlRestore(void)
 {
     // A saved state from an earlier connection is written once to the device.
@@ -662,6 +690,7 @@ static void TestControlRestore(void)
     assert(g.ctlHaveSaved && g.ctlSaved.mode == A8DJ_MODE_PHONO);   // remembered for next time
 }
 
+/** LinkDown aborts the read, closes the interface and stops MIDI sends. */
 static void TestLinkHandover(void)
 {
     FakeLinkUp();
@@ -673,6 +702,7 @@ static void TestLinkHandover(void)
     assert(!A8DJ_UsbLinkActive());
 }
 
+/** LinkDown with nothing up returns at once; LinkUp is refused while buffers are quarantined. */
 static void TestLinkDownWithoutDevice(void)
 {
     A8DJ_UsbLinkDown();                    // nothing up: returns at once
@@ -684,6 +714,7 @@ static void TestLinkDownWithoutDevice(void)
     g.buffersQuarantined = 0;
 }
 
+/** A8DJ_UsbGetStats reports the counters, link state and the low profile defaults. */
 static void TestStats(void)
 {
     LoadConfig();
@@ -697,7 +728,9 @@ static void TestStats(void)
     g.linkUp = 0; g.resyncsIn = 0; g.outStarve = 0; g.clockErrMaxUs = 0; g.midiLost = 0;
 }
 
+/** Fake AbortPipe whose aborted read never completes. */
 static IOReturn StuckAbort(void *self, UInt8 pipe) { (void)self; (void)pipe; aborts++; return kIOReturnSuccess; }
+/** Fake AbortPipe that completes the aborted read synchronously. */
 static IOReturn CompletingAbort(void *self, UInt8 pipe)
 {
     (void)self; (void)pipe;
@@ -811,6 +844,7 @@ static void TestPollDoesNotPostReader(void)
     assert(reads == before);
 }
 
+/** Saving the control state goes through the status file opener with A8DJ_STATE_PATH. */
 static void TestStateFileIsOpenedSafely(void)
 {
     FakeLinkUp();
@@ -819,6 +853,7 @@ static void TestStateFileIsOpenedSafely(void)
     assert(lastStatusPath && strcmp(lastStatusPath, A8DJ_STATE_PATH) == 0);
 }
 
+/** Failed link attempts back off with growing delays capped at 30 s; success resets it. */
 static void TestLinkBackoff(void)
 {
     g.linkRetryAt = 0; g.linkBackoff = 0;
@@ -914,6 +949,7 @@ static IOReturn InfoRead(void *self, UInt8 pipe, void *buf, UInt32 *size, UInt32
     *size = sizeof(reply);
     return kIOReturnSuccess;
 }
+/** Fake WritePipeTO: arms InfoRead() on GET_DEVICE_INFO and records the write. */
 static IOReturn InfoWrite(void *self, UInt8 pipe, void *buf, UInt32 size, UInt32 a, UInt32 b)
 {
     if (((uint8_t *)buf)[0] == EP1_CMD_GET_DEVICE_INFO) infoPending = 1;
@@ -992,6 +1028,7 @@ static void TestForeignClients(void)
     SetForeignClients("");
 }
 
+/** Without a config file the engine uses the low profile; presets set their documented values. */
 static void TestDefaultIsLow(void)
 {
     // No config file: the engine must come up on low, the fastest profile that
@@ -1006,6 +1043,7 @@ static void TestDefaultIsLow(void)
     LoadConfig();
 }
 
+/** Runs the startup cancellation loop and all tests, or the registry probe with `--probe`. */
 int main(int argc, char **argv)
 {
     if (argc == 2 && strcmp(argv[1], "--probe") == 0) {

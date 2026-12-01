@@ -1,15 +1,26 @@
-// a8dj-audio — inspect the Audio 8 DJ CoreAudio device from outside coreaudiod.
-//
-// The device name is cached by CoreAudio, so it cannot be used to report live
-// state. This queries the properties that actually matter for getting the ring
-// buffer phase right: stream counts, latency, safety offset and running state.
-//
-// Build: make a8dj-audio
+/**
+ * @file a8dj-audio.c
+ * @brief Inspect the Audio 8 DJ CoreAudio device from outside coreaudiod.
+ *
+ * The device name is cached by CoreAudio, so it cannot be used to report live
+ * state. This queries the properties that actually matter for getting the ring
+ * buffer phase right: stream counts, latency, safety offset and running state.
+ *
+ * Build: make a8dj-audio
+ */
 
 #include <CoreAudio/CoreAudio.h>
 #include <stdio.h>
 #include <string.h>
 
+/**
+ * Finds a CoreAudio device by UID by walking the system's device list.
+ *
+ * Only the first 64 devices are checked.
+ *
+ * @param uidWanted Device UID to match, e.g. "hnAudio8DJ:0".
+ * @return The device's AudioObjectID, or kAudioObjectUnknown if not found.
+ */
 static AudioObjectID FindDevice(const char *uidWanted)
 {
     AudioObjectPropertyAddress addr = {
@@ -43,6 +54,14 @@ static AudioObjectID FindDevice(const char *uidWanted)
     return kAudioObjectUnknown;
 }
 
+/**
+ * Reads a UInt32 device property on element main.
+ *
+ * @param dev   Device to query.
+ * @param sel   Property selector.
+ * @param scope Property scope (global, input or output).
+ * @return The value, or (UInt32)-1 if the read fails (printed as 4294967295).
+ */
 static UInt32 U32(AudioObjectID dev, AudioObjectPropertySelector sel, AudioObjectPropertyScope scope)
 {
     UInt32 v = 0, s = sizeof(v);
@@ -51,6 +70,13 @@ static UInt32 U32(AudioObjectID dev, AudioObjectPropertySelector sel, AudioObjec
     return v;
 }
 
+/**
+ * Prints the total channel and buffer count of the stream configuration in one scope.
+ *
+ * @param dev   Device to query.
+ * @param scope kAudioObjectPropertyScopeInput or kAudioObjectPropertyScopeOutput.
+ * @param label Row label printed in front of the counts.
+ */
 static void ReportChannels(AudioObjectID dev, AudioObjectPropertyScope scope, const char *label)
 {
     AudioObjectPropertyAddress a = { kAudioDevicePropertyStreamConfiguration, scope,
@@ -72,6 +98,11 @@ static void ReportChannels(AudioObjectID dev, AudioObjectPropertyScope scope, co
     printf("  %-8s : %u ch (%u buffers)\n", label, ch, bl->mNumberBuffers);
 }
 
+/**
+ * Prints name, sample rate, running state, channels and timing of "hnAudio8DJ:0".
+ *
+ * @return 0 on success, 2 if the device is not found.
+ */
 int main(void)
 {
     AudioObjectID dev = FindDevice("hnAudio8DJ:0");

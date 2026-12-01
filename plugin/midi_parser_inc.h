@@ -1,12 +1,17 @@
-// midi_parser_inc.h — MIDI byte-stream parser, included by both the driver and
-// the unit test.
-//
-// MIDI_READ packets carry an arbitrary chunk of the device's UART byte stream:
-// message boundaries are not preserved. Live on hardware, `90 3C 40` arrives
-// as [90 3C] then [40], and a keyboard sends one byte per packet. So the bytes
-// have to be reassembled into whole messages before CoreMIDI sees them.
-//
-// The includer defines TestEmit-style output as EMIT_FN(bytes, count).
+/**
+ * @file midi_parser_inc.h
+ * @brief MIDI byte-stream parser, included by the MIDI agent
+ *        (tools/a8dj-midid.c) and the unit test (tests/midi_test.c).
+ *
+ * MIDI_READ packets carry an arbitrary chunk of the device's UART byte stream:
+ * message boundaries are not preserved. Live on hardware, `90 3C 40` arrives
+ * as [90 3C] then [40], and a keyboard sends one byte per packet. So the bytes
+ * have to be reassembled into whole messages before CoreMIDI sees them.
+ *
+ * The includer defines TestEmit-style output as EMIT_FN(bytes, count), and may
+ * define MIDI_SYSEX_MAX. Parser state is a single static instance, so one
+ * includer has one stream; not thread-safe.
+ */
 
 #ifndef A8DJ_MIDI_PARSER_INC_H
 #define A8DJ_MIDI_PARSER_INC_H
@@ -16,25 +21,32 @@
 #endif
 
 #ifndef MIDI_SYSEX_MAX
-#define MIDI_SYSEX_MAX 4096
+#define MIDI_SYSEX_MAX 4096   ///< SysEx bytes buffered before a fragment is emitted.
 #endif
 #if MIDI_SYSEX_MAX < 2
 #error "MIDI_SYSEX_MAX must be at least two bytes"
 #endif
 
+/** Parser state. */
 static struct {
     uint8_t status;                    // running status, 0 if none
-    uint8_t msg[3];
+    uint8_t msg[3];                    ///< message being assembled: status plus up to two data bytes
     int     have;                      // data bytes collected so far
     int     want;                      // data bytes this status needs
-    int     inSysex;
-    uint8_t sysex[MIDI_SYSEX_MAX];
-    int     sysexLen;
+    int     inSysex;                   ///< nonzero between F0 and its terminator
+    uint8_t sysex[MIDI_SYSEX_MAX];     ///< pending SysEx bytes (current fragment)
+    int     sysexLen;                  ///< bytes used in sysex
 } gP;
 
+/** Clears all parser state, including running status and a pending SysEx. */
 static void ParserReset(void) { memset(&gP, 0, sizeof(gP)); }
 
-// How many data bytes follow a status byte.
+/**
+ * How many data bytes follow a status byte.
+ *
+ * @param status Status byte (0x80 to 0xFF).
+ * @return 0, 1 or 2. F0 and F7 report 0; the parser handles them separately.
+ */
 static int MidiDataBytesFor(uint8_t status)
 {
     switch (status & 0xF0) {
@@ -51,6 +63,17 @@ static int MidiDataBytesFor(uint8_t status)
     }
 }
 
+/**
+ * Feeds raw bytes from the device and calls EMIT_FN for every complete message.
+ *
+ * Handles running status, real-time bytes interleaved anywhere, and SysEx
+ * (emitted in MIDI_SYSEX_MAX fragments; the unflushed rest of a SysEx cut
+ * short by another status byte is dropped).
+ * State carries over between calls, so messages may span chunks.
+ *
+ * @param bytes Input bytes.
+ * @param count Number of bytes.
+ */
 static void ParseBytes(const uint8_t *bytes, int count)
 {
     for (int i = 0; i < count; i++) {

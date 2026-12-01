@@ -1,3 +1,8 @@
+/**
+ * @file audio_ring_test.c
+ * @brief Tests for plugin/audio_ring.h: stale, overwritten and contended slots
+ * are rejected, and a concurrent writer never yields a torn frame.
+ */
 #include <assert.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -8,6 +13,7 @@ static A8DJ_RingSlot slots[CAPACITY];
 static float audio[CAPACITY][CHANNELS];
 static _Atomic uint64_t latest;
 static _Atomic int done;
+/** Writer thread: writes frames 1 to 200000, each filled with its frame number, and publishes the latest. */
 static void *Producer(void *unused)
 {
     (void)unused;
@@ -21,6 +27,7 @@ static void *Producer(void *unused)
     done = 1;
     return NULL;
 }
+/** Runs the single-threaded slot checks, then reads concurrently with Producer(). */
 int main(void)
 {
     for (size_t i = 0; i < CAPACITY; i++) atomic_flag_clear(&slots[i].busy);

@@ -2,6 +2,7 @@
 
 @main
 struct ConfigFileTest {
+    /// Checks parse, render, profiles and loopback output parsing; a failed precondition traps.
     static func main() {
         let parsed = ConfigFile.parse("# c\nuframes=8\nfoo=1\npreset=low\n")
         precondition(parsed.preset == "low")

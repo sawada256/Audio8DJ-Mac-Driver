@@ -2,18 +2,26 @@ import Foundation
 
 /// The latency keys the driver reads from audio8dj.conf (usb_engine.c ApplyKey).
 struct LatencyConfig: Equatable {
+    /// Value of the `preset=` line, or `nil` if the file has none.
     var preset: String?
+    /// Individual keys from ``ConfigFile/keys`` with integer values; absent keys use the driver default.
     var values: [String: Int]
 }
 
 /// Reads and writes /Users/Shared/audio8dj.conf without losing lines the app does not own.
 enum ConfigFile {
+    /// Location of the config file the driver reads.
     static let path = "/Users/Shared/audio8dj.conf"
+    /// The keys the app owns, in the order new lines are appended.
     static let keys = ["uframes", "nbuf", "in_nbuf", "in_margin_us", "out_margin_us",
                        "hw_latency_in_us", "hw_latency_out_us"]
+    /// Preset names the driver understands, in menu order.
     static let presets = ["fast", "low", "mid", "safe"]
 
     /// Same numbers as usb_engine.c ApplyPreset.
+    ///
+    /// - Parameter name: Preset name, one of ``presets``.
+    /// - Returns: The keys the preset sets, or `nil` for an unknown name.
     static func profile(_ name: String) -> [String: Int]? {
         switch name {
         case "fast": return ["uframes": 8, "nbuf": 3, "in_margin_us": 500]
@@ -24,6 +32,13 @@ enum ConfigFile {
         }
     }
 
+    /// Extracts the preset and the known keys from config file text.
+    ///
+    /// Lines starting with `#` (after leading whitespace), unknown keys and
+    /// non-integer values are ignored. A later line wins over an earlier one.
+    ///
+    /// - Parameter text: Contents of the config file.
+    /// - Returns: The parsed configuration; empty if nothing matched.
     static func parse(_ text: String) -> LatencyConfig {
         var config = LatencyConfig(preset: nil, values: [:])
         for raw in text.split(separator: "\n") {
@@ -46,6 +61,13 @@ enum ConfigFile {
     /// config no longer sets (the app owns them), keeps everything else.
     /// The preset line goes last: the driver applies presets before keys anyway,
     /// and set-latency.sh writes it the same way.
+    ///
+    /// Duplicate known keys collapse to one line, and empty lines are dropped.
+    ///
+    /// - Parameters:
+    ///   - config: The settings to write.
+    ///   - original: Current file contents whose foreign lines are kept.
+    /// - Returns: The new file contents, ending in a newline.
     static func render(_ config: LatencyConfig, preserving original: String) -> String {
         var written = Set<String>()
         var lines: [String] = []
@@ -72,11 +94,19 @@ enum ConfigFile {
         return lines.joined(separator: "\n") + "\n"
     }
 
+    /// Reads and parses the config file.
+    ///
+    /// - Returns: The parsed configuration and the raw text; both empty if the
+    ///   file is missing or unreadable.
     static func load() -> (config: LatencyConfig, text: String) {
         let text = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
         return (parse(text), text)
     }
 
+    /// Writes the configuration atomically, keeping the file's other lines.
+    ///
+    /// - Parameter config: The settings to write.
+    /// - Throws: The file system error if the file cannot be written.
     static func save(_ config: LatencyConfig) throws {
         let original = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
         try render(config, preserving: original).write(toFile: path, atomically: true, encoding: .utf8)
@@ -84,6 +114,10 @@ enum ConfigFile {
 
     /// The converter/FIFO part of a8dj-loopback's round trip ("hardware path ... = X ms"),
     /// split evenly between input and output since one cable cannot tell them apart.
+    ///
+    /// - Parameter output: Complete stdout/stderr text of an a8dj-loopback run.
+    /// - Returns: Half of the measured hardware path in microseconds for each
+    ///   direction, or `nil` if no parsable "hardware path" line is found.
     static func hwLatencyUs(fromLoopbackOutput output: String) -> (inUs: Int, outUs: Int)? {
         for line in output.split(separator: "\n") where line.contains("hardware path") {
             guard let eq = line.range(of: "= "), let ms = line.range(of: " ms", range: eq.upperBound..<line.endIndex),

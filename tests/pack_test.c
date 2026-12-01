@@ -8,8 +8,11 @@ typedef float Float32;
 #define A8DJ_CHANNELS 8
 #define WIRE_STREAMS 4
 #define WIRE_BLOCKS  2
+/** Header byte of stream s in block b. */
 static inline uint8_t CheckByte(int s,int b){return (uint8_t)((s<<1)|(~b&1));}
+/** Source channel carried by stream s in block b. */
 static inline int WireChannel(int s,int b){return s*2+(~b&1);}
+/** Encodes one 8-channel frame into 32 wire bytes: per 16-byte block, 4 header bytes, then high, middle and low sample bytes. */
 static void Encode(uint8_t *fr,const Float32 *src){
     for(int blk=0;blk<WIRE_BLOCKS;blk++){
         uint8_t *b=fr+blk*16;
@@ -21,6 +24,7 @@ static void Encode(uint8_t *fr,const Float32 *src){
     }
 }
 struct V { int32_t ch0, ch1; const char *hex; };
+/** Encodes each captured vector and compares it with the genuine driver's bytes; returns the number of mismatches. */
 int main(void){
     struct V vs[]={
         {1253632,  578816,"0103050708000000d50000000000000000020406130000002100000000000000"},
