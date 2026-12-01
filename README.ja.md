@@ -23,6 +23,7 @@ Developer ID署名・Apple公証はありません。ダウンロード後のmac
 - CoreAudio向けFloat32ストリーム、USB側24bit音声。
 - USB接続に応じたオーディオ装置の追加・除去。
 - MIDI IN / OUT（ログインユーザーの常駐エージェントを使用）。
+- デバイス名はシリアル番号ごとに変更できます（アプリの設定、`a8dj-ctl name "名前"`、または `/Users/Shared/audio8dj.conf` の `name.<シリアル番号>=`）。MIDIポート名も追従します。
 - 必要な機器ファームウェアを内蔵。接続時に機器のRAMへ転送します。
 
 ## 動作条件と制約

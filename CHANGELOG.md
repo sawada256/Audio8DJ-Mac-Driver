@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+- Device name configurable per device by USB serial number: `name=` and `name.<serial>=` in `/Users/Shared/audio8dj.conf`, `a8dj-ctl name`, name field in the app settings. Applies between sessions; the status reports `name` and `serial`.
+- MIDI ports are named after the device and have fixed unique IDs; `a8dj-ctl midiloop` finds them by ID.
+
 ## [0.2.0] - hn Audio 8 DJ fork
 
 - Fork of sawada256/Audio8DJ-Mac-Driver with its own identity: device `hn Audio 8 DJ` (UID `hnAudio8DJ:0`), MIDI ports `hn Audio 8 DJ MIDI In/Out`, bundle IDs `de.hn-worx.a8dj.*`.

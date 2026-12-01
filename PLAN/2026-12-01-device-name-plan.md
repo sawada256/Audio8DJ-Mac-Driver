@@ -1,6 +1,6 @@
 # Plan: Gerätename pro Seriennummer änderbar
 
-Stand: 2026-12-01, Branch `hn/0.2.0`. Noch nicht freigegeben. Umsetzung per TDD (erst roter Test, dann Fix, dann `make test`, `bash tests/sanitize.sh`, `make release`), ein Commit pro Schritt.
+Stand: 2026-12-01, Branch `hn/0.3.0`. Umgesetzt (Schritte 1–8), Hardware-Test offen. Umsetzung per TDD (erst roter Test, dann Fix, dann `make test`, `bash tests/sanitize.sh`, `make release`), ein Commit pro Schritt.
 
 ## Ziel
 

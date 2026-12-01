@@ -26,7 +26,7 @@ Fork von [sawada256/Audio8DJ-Mac-Driver](https://github.com/sawada256/Audio8DJ-M
 | Standard-Latenzprofil | `safe` (2 ms × 4, 15,5 ms Roundtrip*) | `low` (1 ms × 4, 9,6 ms Roundtrip*) |
 | Diagnose | Statusdatei, Event-Log | zusätzlich `a8dj-ctl status/get/set/watch/midiloop/usb`, Warnung bei fremden USB-Zugriffen (Chrome, UA Connect), `make hwtest` |
 | Installer | – | sichert und entfernt andere Audio-8-DJ-Treiber (sawada256, OpenA8DJ) |
-| Gerätename | `Audio 8 DJ` | `hn Audio 8 DJ` (Setups und MIDI-Mappings einmal umstellen) |
+| Gerätename | `Audio 8 DJ` | `hn Audio 8 DJ` (Setups und MIDI-Mappings einmal umstellen); pro Gerät über die Seriennummer umbenennbar (App, `a8dj-ctl name`, Config-Datei), MIDI-Ports ziehen mit |
 | Sprache von Tools und Installer | Japanisch / Englisch | Englisch |
 
 \* Gemessen auf einem M3 Pro mit macOS 15, 48 kHz, Puffer 64, Ausgang A → Eingang C. Audio-Engine und Firmware-Upload stammen von sawada256; beide Treiber zeigten bei laufendem Chrome dieselben Aussetzer.
@@ -55,6 +55,7 @@ Deinstallation: `sudo bash '/Library/Application Support/hnAudio8DJ/manage.sh' u
 - **Menüleiste:** Der Punkt zeigt den Zustand: grau = nicht verbunden, grün = verbunden, gelb = Aussetzer oder Resyncs in den letzten 10 s. Im Menü wählst du den Eingangsmodus.
 - **Einstellungen:** Hier stellst du Ground Lift, Sperre und Latenz ein. Latenzwerte greifen, sobald keine App mehr das Gerät nutzt. Samplerate und Puffergröße stellt die DAW ein.
 - **Terminal:** `a8dj-ctl status | get | set mode=phono | watch | midiloop`, siehe `a8dj-ctl` ohne Argumente.
+- **Gerätename:** in den Einstellungen, oder `a8dj-ctl name "A8 Live"` für das angeschlossene Gerät und `a8dj-ctl name --default "Studio"` für alle anderen. Gespeichert wird das als `name.<Seriennummer>=` und `name=` in `/Users/Shared/audio8dj.conf`. Die MIDI-Ports heißen dann „<Name> MIDI In/Out“. Der Name greift, sobald keine App das Gerät nutzt. Manche Apps zeigen ihn erst nach einem Neustart und fragen einmal nach, welches Gerät gemeint ist.
 - **Aussetzer:** Google Chrome und UA Connect beenden. Sie halten das Gerät offen und verzögern dessen Audio. Die Menüleisten-App warnt, wenn das passiert ([Details, englisch](docs/troubleshooting.md#other-programs-holding-the-device)).
 - **Latenzprofile:** `bash scripts/set-latency.sh low|fast|mid|safe|show`. Die Werte stehen in `/Users/Shared/audio8dj.conf`.
 

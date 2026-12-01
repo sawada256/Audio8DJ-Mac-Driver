@@ -26,7 +26,7 @@ Fork of [sawada256/Audio8DJ-Mac-Driver](https://github.com/sawada256/Audio8DJ-Ma
 | Default latency profile | `safe` (2 ms × 4, 15.5 ms round trip*) | `low` (1 ms × 4, 9.6 ms round trip*) |
 | Diagnostics | status file, event log | also `a8dj-ctl status/get/set/watch/midiloop/usb`, warning about other programs holding the device (Chrome, UA Connect), `make hwtest` |
 | Installer | – | backs up and removes other Audio 8 DJ drivers (sawada256, OpenA8DJ) |
-| Device name | `Audio 8 DJ` | `hn Audio 8 DJ` (re-assign setups and MIDI mappings once) |
+| Device name | `Audio 8 DJ` | `hn Audio 8 DJ` (re-assign setups and MIDI mappings once); renamable per device by serial number (app, `a8dj-ctl name`, config file), MIDI ports follow |
 | Tool and installer language | Japanese / English | English |
 
 \* Measured on an M3 Pro, macOS 15, 48 kHz, buffer 64, output A to input C. The audio engine and firmware upload come from sawada256; both drivers showed the same dropouts while Chrome was running.
@@ -48,6 +48,7 @@ Uninstall: `sudo bash '/Library/Application Support/hnAudio8DJ/manage.sh' uninst
 - **Menu bar:** gray = not connected, green = connected, yellow = dropouts/resyncs in the last 10 s. Choose the input mode from the menu.
 - **Settings:** ground lifts, lock, latency. Latency values apply once no app uses the device; sample rate and buffer size are set in the DAW.
 - **Terminal:** `a8dj-ctl status | get | set mode=phono | watch | midiloop`.
+- **Device name:** in Settings, or `a8dj-ctl name "A8 Live"` for the connected device and `a8dj-ctl name --default "Studio"` for all others. Stored as `name.<serial>=` and `name=` in `/Users/Shared/audio8dj.conf`; the MIDI ports become "<name> MIDI In/Out". Applies once no app uses the device. Some apps show the new name only after a restart and may ask you to select the device again once.
 - **Dropouts:** quit Google Chrome and UA Connect; they hold the device and delay its audio. The menu bar app warns when this happens ([details](docs/troubleshooting.md#other-programs-holding-the-device)).
 - **Latency profiles:** `bash scripts/set-latency.sh low|fast|mid|safe|show` (`/Users/Shared/audio8dj.conf`).
 

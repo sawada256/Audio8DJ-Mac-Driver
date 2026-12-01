@@ -2743,6 +2743,8 @@ static void ApplyKey(const char *line)
  *   hw_latency_out_us=N    same, output side; set from a loopback measurement
  *   link_alt=0|1           alt setting for the idle link (default: 0, falling
  *                          back to 1 if the device stays silent on alt 0)
+ *   name=TEXT              device name, name.<serial>=TEXT for one device
+ *                          (read by A8DJ_UsbDeviceName, see device_name_inc.h)
  *
  * Read at Initialize, and again whenever the file changes while no stream is
  * running (A8DJ_UsbReloadConfig), so the latency reported to CoreAudio always
