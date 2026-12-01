@@ -1,73 +1,76 @@
-# Hardware-Test hn Audio 8 DJ 0.2.0
+# Hardware test hn Audio 8 DJ 0.2.0
 
-Dieses Protokoll klärt die offenen Gerätefragen aus dem Design (`PLAN/…-design.md`, Abschnitt „Am Gerät zu klären“) und prüft die neuen Funktionen. Jeder Schritt hat einen Befehl und das erwartete Ergebnis. Bitte die Ergebnisse unten in die Tabelle eintragen und zurückmelden.
+[Deutsch](hardware-test.de.md)
 
-## Vorbereitung
+This protocol answers the open device questions from the design (`PLAN/…-design.md`, section "Am Gerät zu klären") and checks the new features. Each step has a command and the expected result. Please fill in the results table below and report back.
 
-1. DAWs und Traktor beenden.
-2. Bauen und installieren:
+## Preparation
+
+1. Quit DAWs and Traktor.
+2. Build and install:
    ```sh
    make build && make install
    ```
-   Ist der sawada- oder OpenA8DJ-Treiber installiert, vorher entfernen. Ab 0.2.0 übernimmt das der Installer selbst (Task 9).
-3. Audio 8 DJ anstecken und 5 s warten.
+   The installer backs up and removes the sawada256 or OpenA8DJ driver if one is installed.
+3. Plug in the Audio 8 DJ and wait 5 s.
 
-## Schnelltest
+## Quick test
 
-Kabel: MIDI OUT → MIDI IN, Ausgang A 1/2 → Eingang C 5/6, Ausgang B 3/4 → Eingang D 7/8. Audio-Apps beenden, Lautsprecher leise (auf A und B liegt Testsignal), dann:
+Cabling: MIDI OUT → MIDI IN, output A 1/2 → input C 5/6, output B 3/4 → input D 7/8. Quit audio apps as well as Chrome and UA Connect (they cause dropouts), turn speakers down (A and B carry a test signal), then:
 
 ```sh
 make hwtest
 ```
 
-Prüft MIDI ohne Audio, dann je Strecke Latenz, Pegel und Aussetzer, mit MIDI-Loop während des Audiostroms. Am Ende `all checks passed` oder die Zahl der Fehler. Er deckt die Schritte 6, 9 und 11 ab.
+Checks MIDI without audio, then latency, level and dropouts per route, with a MIDI loop while the audio stream runs. Ends with `all checks passed` or the number of failures. Covers steps 6, 9 and 11.
 
-## Schritte
+## Steps
 
-| # | Befehl / Aktion | Erwartet |
+| # | Command / action | Expected |
 |---|---|---|
-| 0 | `a8dj-ctl usb` (öffnet das Gerät nicht) | Liste der Interfaces/Alt-Settings mit Endpunkten. **Notieren:** letzte Zeile `EP1 (MIDI/control) on alt 0: yes/no`. Bei `yes` kann der Treiber im Leerlauf ohne reservierte Audio-Bandbreite laufen |
-| 1 | `a8dj-ctl status` | `connected 1`, `midi 1`, `streaming 0`, `firmware` ≠ 0, `uframes 8`, `nbuf 3`, `linkAlt 0` (Leerlauf ohne Audio-Bandbreite; `1` = Firmware antwortet auf alt 0 nicht, Rückfall aktiv: bitte melden) |
-| 2 | `a8dj-ctl get` | `known 1`, `mode` passend zur LED (grün = 0 TC Vinyl, gelb = 1 CD/Line, orange = 2 Phono) |
-| 3 | `a8dj-ctl watch` laufen lassen, Modus-Schalter am Gerät drücken | Innerhalb von ≤ 0,5 s erscheint ein neuer Block mit geändertem `mode` |
-| 4 | `a8dj-ctl set mode=phono`, dann `mode=tc-cd`, dann `mode=tc-vinyl` | LED wechselt jeweils. **Notieren:** Wechseln A und B gemeinsam oder nur einer? |
-| 5 | `a8dj-ctl set lock=1`, dann Schalter am Gerät drücken | Modus bleibt (Schalter gesperrt). Danach `a8dj-ctl set lock=0` |
-| 6 | MIDI-Kabel von MIDI OUT nach MIDI IN, **keine** Audio-App offen: `a8dj-ctl midiloop` | `midiloop: 10/10 notes came back` |
-| 7 | Gerät ab- und wieder anstecken, `a8dj-ctl get` | Der zuletzt gesetzte Modus ist wieder aktiv |
-| 8 | Traktor starten, Deck spielen lassen, `a8dj-ctl set mode=phono` und zurück | **Notieren:** hörbares Knacken oder Aussetzer? |
-| 9 | Während Traktor läuft: `a8dj-ctl midiloop` | 10/10 (MIDI während Audio) |
-| 10 | Traktor beenden, innerhalb 1 s `a8dj-ctl midiloop` | 10/10, höchstens einzelne fehlen (Übergabe ≤ 250 ms) |
-| 11 | Ausgang 7/8 (Kopfhörer) per Kabel auf Eingang 7/8: `a8dj-loopback --out 7 --in 7 --buffer 32 --seconds 30` bei 44,1 / 48 / 96 kHz (`--rate 96000`) | Roundtrip ≈ 6–7 ms, 0 Aussetzer |
-| 12 | Mac in den Ruhezustand, aufwecken, `a8dj-ctl status` | `connected 1`, `midi 1` |
-| 13 | `a8dj-ctl raw` bei jedem Modus notieren | Rohbytes für die Phono-Gain-Suche: Ändern sich Byte 1, 2 oder 4 je nach Situation? |
-| 14 | Schritte 1–7 und 11 auf dem Intel-Mac mit Big Sur wiederholen | wie oben |
-| 15 | Traktor beenden, dann Modus-Schalter am Gerät drücken, 2 s warten, `a8dj-ctl get` | Der am Gerät gewählte Modus bleibt (wird nicht zurückgesetzt) |
-| 16 | `a8dj-ctl set mode=phono`, dann `sudo killall coreaudiod`, 5 s warten, `a8dj-ctl get`; zusätzlich `ls -l /Users/Shared/hn-audio8dj.state` | `mode 2`; die Datei existiert (sonst zeigt `bash scripts/set-latency.sh show` „state-file-not-writable“) |
+| 0 | `a8dj-ctl usb` (does not open the device) | Interfaces/alt settings with endpoints. **Note:** last line `EP1 (MIDI/control) on alt 0: yes/no`. With `yes` the driver can idle without reserved audio bandwidth |
+| 1 | `a8dj-ctl status` | `connected 1`, `midi 1`, `streaming 0`, `firmware` ≠ 0, `uframes 8`, `nbuf 4` (profile `low`), `linkAlt 0` (idle without audio bandwidth; `1` = firmware silent on alt 0, fallback active: please report) |
+| 2 | `a8dj-ctl get` | `known 1`, `mode` matching the LED (green = 0 TC vinyl, yellow = 1 CD/line, orange = 2 phono) |
+| 3 | Run `a8dj-ctl watch`, press the mode switch on the device | Within ≤ 0.5 s a new block with the changed `mode` appears; one press switches one step |
+| 4 | `a8dj-ctl set mode=phono`, then `mode=tc-cd`, then `mode=tc-vinyl` | The LED follows each time. **Note:** do A and B switch together or only one? |
+| 5 | `a8dj-ctl set lock=1`, then press the switch on the device | Mode stays (switch locked). Afterwards `a8dj-ctl set lock=0` |
+| 6 | MIDI cable from MIDI OUT to MIDI IN, **no** audio app open: `a8dj-ctl midiloop` | `midiloop: 10/10 notes came back` |
+| 7 | Unplug and replug the device, `a8dj-ctl get` | The last set mode is active again |
+| 8 | Start Traktor, play a deck, `a8dj-ctl set mode=phono` and back | **Note:** audible click or dropout? |
+| 9 | While Traktor plays: `a8dj-ctl midiloop` | 10/10 (MIDI during audio) |
+| 10 | Quit Traktor, within 1 s `a8dj-ctl midiloop` | 10/10, at most single notes missing (handover ≤ 250 ms) |
+| 11 | Output 7/8 (headphones) cabled to input 7/8: `a8dj-loopback --out 7 --in 7 --buffer 32 --seconds 30` at 44.1 / 48 / 96 kHz (`--rate 96000`) | 0 dropouts, 0 resyncs; note the round trip |
+| 12 | Put the Mac to sleep, wake it, `a8dj-ctl status` | `connected 1`, `midi 1` |
+| 13 | Note `a8dj-ctl raw` in each mode | Raw bytes for the phono gain search: do bytes 1, 2 or 4 change with the situation? |
+| 14 | Repeat steps 1–7 and 11 on the Intel Mac with Big Sur | as above |
+| 15 | Quit Traktor, press the mode switch on the device, wait 2 s, `a8dj-ctl get` | The mode chosen on the device stays (is not reset) |
+| 16 | `a8dj-ctl set mode=phono`, then `sudo killall coreaudiod`, wait 5 s, `a8dj-ctl get`; also `ls -l /Users/Shared/hn-audio8dj.state` | `mode 2`; the file exists (otherwise `bash scripts/set-latency.sh show` reports "state-file-not-writable") |
 
-## Ergebnisse
+## Results
 
-| # | Mac / macOS | Ergebnis | Notiz |
+| # | Mac / macOS | Result | Note |
 |---|---|---|---|
-| 0 | | | EP1 auf alt 0? |
+| 0 | | | EP1 on alt 0? |
 | 1 | | | |
 | 2 | | | |
 | 3 | | | |
-| 4 | | | A/B gemeinsam? |
+| 4 | | | A/B together? |
 | 5 | | | |
 | 6 | | | |
 | 7 | | | |
-| 8 | | | Knacken? |
+| 8 | | | Click? |
 | 9 | | | |
 | 10 | | | |
-| 11 | | | ms bei 44,1 / 48 / 96 |
+| 11 | | | ms at 44.1 / 48 / 96 |
 | 12 | | | |
-| 13 | | | Rohbytes |
+| 13 | | | Raw bytes |
 | 14 | | | |
 | 15 | | | |
-| 16 | | | Datei vorhanden? |
+| 16 | | | File present? |
 
-## Bei Problemen
+## If something goes wrong
 
-- `bash scripts/set-latency.sh show` zeigt Config, Status-Datei und Event-Log.
-- `log stream --predicate 'eventMessage CONTAINS "Audio8DJ"'` zeigt die Treiber-Logs.
-- Zurück zu ruhigeren Latenzen: `bash scripts/set-latency.sh safe`.
+- `bash scripts/set-latency.sh show` prints the config, status file and event log.
+- `log stream --predicate 'eventMessage CONTAINS "Audio8DJ"'` shows the driver logs.
+- `a8dj-ctl status` lists programs holding the device under `foreignClients`.
+- Back to more relaxed latencies: `bash scripts/set-latency.sh safe`.

@@ -1,85 +1,76 @@
 # hn Audio 8 DJ
 
-[English](README.en.md) · [Japanese (upstream original)](README.ja.md) · [Hardware-Test](docs/hardware-test.md)
+[Deutsch](README.de.md) · [Japanese (upstream original)](README.ja.md) · [Hardware test](docs/hardware-test.md)
 
-Inoffizieller Audio- und MIDI-Treiber für das Native Instruments **Audio 8 DJ** auf macOS 11 Big Sur bis zum aktuellen macOS, für Intel und Apple Silicon. Gedacht für DJing mit Traktor (Timecode-Vinyl/DVS) und Producing (Traktor, Bitwig, Ableton …). Kein offizielles Produkt von Native Instruments.
+Unofficial audio and MIDI driver for the Native Instruments **Audio 8 DJ** on macOS 11 Big Sur through current macOS, Intel and Apple Silicon. Built for DJing with Traktor (timecode vinyl / DVS) and producing (Traktor, Bitwig, Ableton …). Not an official Native Instruments product.
 
-Fork von [sawada256/Audio8DJ-Mac-Driver](https://github.com/sawada256/Audio8DJ-Mac-Driver) mit:
+Fork of [sawada256/Audio8DJ-Mac-Driver](https://github.com/sawada256/Audio8DJ-Mac-Driver) adding:
 
-- **MIDI unabhängig von Audio:** MIDI In/Out läuft, sobald das Gerät angesteckt ist. Es muss keine App Audio streamen.
-- **Eingangswahl per Software:** Timecode Vinyl, Timecode CD/Line oder Phono. Dazu Ground Lift pro Modus und eine Sperre für den Schalter am Gerät. Der zuletzt bekannte Zustand wird beim nächsten Anstecken wiederhergestellt.
-- **Niedrige Latenz als Standard:** Profil `low` (1 ms × 4 Transfers), gemessen 9,6 ms Roundtrip bei Puffer 64, 5 Minuten ohne Aussetzer (M3 Pro, macOS 15). `fast` (1 ms × 3) gibt es weiter, lief dort aber nicht stabil.
-- **Menüleisten-App** „hn Audio 8 DJ“: Status und Eingangswahl im Menü. Im Einstellungsfenster stehen alle Einzelwerte: Ground Lift, Sperre, jeder Latenz-Parameter, Diagnose, Loopback-Messung.
-- **Universal Binary** (arm64 + x86_64), ab macOS 11.
+- **MIDI independent of audio:** MIDI in/out works as soon as the device is plugged in, no audio stream required.
+- **Software input selection:** timecode vinyl, timecode CD/line or phono, ground lift per mode, front-panel switch lock. The last known state is restored on the next connection.
+- **Low latency by default:** `low` profile (1 ms × 4 transfers), measured 9.6 ms round trip at a 64-frame buffer, 5 minutes without a dropout (M3 Pro, macOS 15). `fast` (1 ms × 3) is still available but was not stable there.
+- **Menu bar app** "hn Audio 8 DJ": status and input mode in the menu; a settings window for every individual value (ground lifts, lock, each latency key, diagnostics, loopback measurement).
+- **Universal binaries** (arm64 + x86_64), macOS 11 and later.
 
-## Unterschiede zum Original von sawada256
+## Differences from sawada256's original
 
-| | [sawada256/Audio8DJ-Mac-Driver](https://github.com/sawada256/Audio8DJ-Mac-Driver) | hn Audio 8 DJ (dieser Fork) |
+| | [sawada256/Audio8DJ-Mac-Driver](https://github.com/sawada256/Audio8DJ-Mac-Driver) | hn Audio 8 DJ (this fork) |
 |---|---|---|
-| macOS | ab 12 Monterey | ab 11 Big Sur |
-| Architektur | Universal (arm64 + x86_64), Schwerpunkt Apple Silicon | Universal (arm64 + x86_64), Intel und Apple Silicon |
-| MIDI | nur solange eine App Audio streamt | sobald das Gerät angesteckt ist, unabhängig von Audio |
-| Eingangswahl (Timecode Vinyl / CD-Line / Phono) | nur am Gerät | auch per Software (App, `a8dj-ctl`), Zustand wird beim Anstecken wiederhergestellt |
-| Ground Lift, Sperre des Geräteschalters | – | einstellbar |
-| Geräteschalter | Firmware zählt Prellen als mehrere Drücke | Entprellung im Treiber (400 ms) |
-| Bedienoberfläche | – | Menüleisten-App mit Status, Eingangswahl, Einstellungen, Loopback-Messung |
-| Standard-Latenzprofil | `safe` (2 ms × 4, 15,5 ms Roundtrip*) | `low` (1 ms × 4, 9,6 ms Roundtrip*) |
-| Diagnose | Statusdatei, Event-Log | zusätzlich `a8dj-ctl status/get/set/watch/midiloop/usb`, Warnung bei fremden USB-Zugriffen (Chrome, UA Connect), `make hwtest` |
-| Installer | – | sichert und entfernt andere Audio-8-DJ-Treiber (sawada256, OpenA8DJ) |
-| Gerätename | `Audio 8 DJ` | `hn Audio 8 DJ` (Setups und MIDI-Mappings einmal umstellen) |
-| Sprache von Tools und Installer | Japanisch / Englisch | Englisch |
+| macOS | 12 Monterey and later | 11 Big Sur and later |
+| Architecture | Universal (arm64 + x86_64), Apple Silicon first | Universal (arm64 + x86_64), Intel and Apple Silicon |
+| MIDI | only while an app streams audio | as soon as the device is plugged in, independent of audio |
+| Input mode (timecode vinyl / CD-line / phono) | front panel only | also in software (app, `a8dj-ctl`), restored on reconnect |
+| Ground lifts, front-panel switch lock | – | adjustable |
+| Front-panel switch | firmware counts contact bounce as extra presses | debounced in the driver (400 ms) |
+| User interface | – | menu bar app: status, input mode, settings, loopback measurement |
+| Default latency profile | `safe` (2 ms × 4, 15.5 ms round trip*) | `low` (1 ms × 4, 9.6 ms round trip*) |
+| Diagnostics | status file, event log | also `a8dj-ctl status/get/set/watch/midiloop/usb`, warning about other programs holding the device (Chrome, UA Connect), `make hwtest` |
+| Installer | – | backs up and removes other Audio 8 DJ drivers (sawada256, OpenA8DJ) |
+| Device name | `Audio 8 DJ` | `hn Audio 8 DJ` (re-assign setups and MIDI mappings once) |
+| Tool and installer language | Japanese / English | English |
 
-\* Gemessen auf einem M3 Pro mit macOS 15, 48 kHz, Puffer 64, Ausgang A → Eingang C. Audio-Engine und Firmware-Upload stammen von sawada256; beide Treiber zeigten bei laufendem Chrome dieselben Aussetzer.
+\* Measured on an M3 Pro, macOS 15, 48 kHz, buffer 64, output A to input C. The audio engine and firmware upload come from sawada256; both drivers showed the same dropouts while Chrome was running.
 
-## Funktionen
+## Install
 
-- 8 Eingänge und 8 Ausgänge (Stereo-Paare A–D), 44,1 / 48 / 88,2 / 96 kHz, 24 Bit auf USB-Seite.
-- Gerät und MIDI-Ports heißen `hn Audio 8 DJ`, `hn Audio 8 DJ MIDI In` und `hn Audio 8 DJ MIDI Out`.
-- Die Firmware wird beim Anstecken in den RAM des Geräts geladen. Das EEPROM wird nicht beschrieben.
-- Kanäle C und D sind am Gerät nur Line-Eingänge. Die Eingangswahl betrifft A und B.
+1. Quit DAWs and Traktor.
+2. Open `hnAudio8DJ-<version>-unsigned.pkg`, or unzip and run `install.command`.
+3. **Other Audio 8 DJ drivers** (sawada256, OpenA8DJ) are backed up and removed, since only one driver can drive the device. `install.command` asks first; the pkg says so on its first page.
+4. Plug in the Audio 8 DJ and select **hn Audio 8 DJ** in your DAW or Traktor.
+5. Re-assign existing Traktor/DAW setups and MIDI mappings to the new device name once.
 
-## Installation
+Ad-hoc signed, not notarized: macOS may ask on first open (right-click → Open).
 
-1. DAWs und Traktor beenden.
-2. `hnAudio8DJ-<Version>-unsigned.pkg` öffnen oder das ZIP entpacken und `install.command` ausführen.
-3. **Andere Audio-8-DJ-Treiber** (sawada256, OpenA8DJ) werden gesichert und entfernt, weil nur ein Treiber das Gerät bedienen kann. `install.command` fragt vorher nach. Beim pkg weist der Installer darauf hin.
-4. Audio 8 DJ anstecken, ein paar Sekunden warten und in der DAW bzw. in Traktor **hn Audio 8 DJ** wählen.
-5. Bestehende Traktor- und DAW-Setups und MIDI-Mappings einmal auf den neuen Gerätenamen umstellen.
+Uninstall: `sudo bash '/Library/Application Support/hnAudio8DJ/manage.sh' uninstall`
 
-Das Paket ist ad-hoc signiert und nicht notarisiert. macOS fragt beim ersten Öffnen eventuell nach (Rechtsklick → Öffnen).
+## Use
 
-Deinstallation: `sudo bash '/Library/Application Support/hnAudio8DJ/manage.sh' uninstall`
+- **Menu bar:** gray = not connected, green = connected, yellow = dropouts/resyncs in the last 10 s. Choose the input mode from the menu.
+- **Settings:** ground lifts, lock, latency. Latency values apply once no app uses the device; sample rate and buffer size are set in the DAW.
+- **Terminal:** `a8dj-ctl status | get | set mode=phono | watch | midiloop`.
+- **Dropouts:** quit Google Chrome and UA Connect; they hold the device and delay its audio. The menu bar app warns when this happens ([details](docs/troubleshooting.md#other-programs-holding-the-device)).
+- **Latency profiles:** `bash scripts/set-latency.sh low|fast|mid|safe|show` (`/Users/Shared/audio8dj.conf`).
 
-## Bedienung
+## Build from source
 
-- **Menüleiste:** Der Punkt zeigt den Zustand: grau = nicht verbunden, grün = verbunden, gelb = Aussetzer oder Resyncs in den letzten 10 s. Im Menü wählst du den Eingangsmodus.
-- **Einstellungen:** Hier stellst du Ground Lift, Sperre und Latenz ein. Latenzwerte greifen, sobald keine App mehr das Gerät nutzt. Samplerate und Puffergröße stellt die DAW ein.
-- **Terminal:** `a8dj-ctl status | get | set mode=phono | watch | midiloop`, siehe `a8dj-ctl` ohne Argumente.
-- **Aussetzer:** Google Chrome und UA Connect beenden. Sie halten das Gerät offen und verzögern dessen Audio. Die Menüleisten-App warnt, wenn das passiert ([Details, englisch](docs/troubleshooting.md#other-programs-holding-the-device)).
-- **Latenzprofile:** `bash scripts/set-latency.sh low|fast|mid|safe|show`. Die Werte stehen in `/Users/Shared/audio8dj.conf`.
+Xcode Command Line Tools and Python 3:
 
-## Aus dem Quellcode bauen
-
-Xcode Command Line Tools und Python 3:
-
-| Befehl | Was er macht |
+| Command | What it does |
 |---|---|
-| `make build` | Baut Treiber, Tools und App nach `build/` und legt das pkg in `dist/` |
-| `make install` | Installiert nur das zuletzt gebaute pkg per `sudo installer`, baut nichts |
-| `make test` | Nur die Tests, ohne USB-Hardware |
-| `make release` | Tests, Build und Paketprüfung (ZIP, pkg, Prüfsummen), für verteilbare Pakete |
-| `make hwtest` | Selbsttest am Gerät mit Loopback-Kabeln: MIDI OUT→IN, Ausgang A 1/2→Eingang C 5/6, B 3/4→D 7/8. Prüft MIDI ohne und mit Audio, Latenz, Pegel, Aussetzer |
+| `make build` | Builds driver, tools and app into `build/` and writes the pkg to `dist/` |
+| `make install` | Installs the last built pkg with `sudo installer`; builds nothing |
+| `make test` | Tests only, no USB hardware needed |
+| `make release` | Tests, build and package checks (ZIP, pkg, checksums), for distributable packages |
+| `make hwtest` | Device self-test with loopback cables: MIDI OUT→IN, output A 1/2→input C 5/6, B 3/4→D 7/8. Checks MIDI with and without audio, latency, level, dropouts |
 
-Üblicher Ablauf:
+Usual cycle:
 
 ```sh
 make build && make install
 ```
 
-`make install` zeigt vorher das Build-Datum des pkg an, damit ein vergessenes `make build` auffällt. Fehlt das pkg, bricht es mit „run make build first“ ab. Danach das Gerät neu anstecken.
+`make install` first prints the pkg's build time so a forgotten `make build` stands out; without a pkg it stops with "run make build first". Replug the device afterwards.
 
-## Herkunft und Lizenz
+## Origin and license
 
-Eigener Code und Doku stehen unter [MIT](LICENSE). Das gilt für den Code von sawada256 und für die Ergänzungen dieses Forks. Die eingebettete Firmware ist nicht MIT, siehe [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.md). Die Belegung der Steuerbytes stammt als Protokollwissen aus Linux `snd-usb-caiaq` und OpenA8DJ, Code wurde daraus nicht übernommen.
-
-Entwicklung: [docs/development.md](docs/development.md) · Design und Plan: [PLAN/](PLAN/) · Änderungen: [CHANGELOG.md](CHANGELOG.md)
+Original code and documentation (sawada256's and this fork's additions) are [MIT](LICENSE). The embedded firmware is not MIT, see [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.md). The control byte layout comes as protocol knowledge from Linux `snd-usb-caiaq` and OpenA8DJ; no code was taken from either.

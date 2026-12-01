@@ -1,6 +1,6 @@
 # Audio 8 DJ Mac Driver
 
-[Deutsch](README.md) · [English](README.en.md) · [インストール](docs/installation.md) · [困ったとき](docs/troubleshooting.md)
+[English](README.md) · [Deutsch](README.de.md) · [インストール](docs/installation.md) · [困ったとき](docs/troubleshooting.md)
 
 Native Instruments **Audio 8 DJ** をApple Silicon Macで使うための非公式オーディオ・MIDIドライバーです。メーカーの公式製品ではありません。
 

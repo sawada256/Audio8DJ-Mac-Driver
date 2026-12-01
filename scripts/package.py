@@ -70,7 +70,7 @@ def main():
         copy(ROOT / 'packaging' / name, STAGE / name)
     copy(ROOT / 'scripts/set-latency.sh', STAGE / 'set-latency.command')
     copy(ROOT / 'tools/a8dj-watch.sh', STAGE / 'watch-status.command')
-    for name in ('README.md', 'README.en.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'CHANGELOG.md'):
+    for name in ('README.md', 'README.de.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'CHANGELOG.md'):
         copy(ROOT / name, STAGE / name)
     copy(ROOT / 'docs', STAGE / 'docs')
     copy(ROOT / 'firmware/README.md', STAGE / 'firmware/README.md')
