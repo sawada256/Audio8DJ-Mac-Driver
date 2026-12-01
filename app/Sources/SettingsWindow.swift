@@ -26,6 +26,9 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
 
     private let driver: DriverClient
     private var window: NSWindow?
+    private let tabs = NSTabView()
+    /// One page per tab; the window is sized for the larger one (``fitWindow()``).
+    private var pages: [NSStackView] = []
     /// Checkboxes by control key.
     private var checks: [String: NSButton] = [:]
     /// Text fields by latency key; empty means the driver default.
@@ -57,12 +60,28 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
 
     /// Builds the window if needed, reloads the config file and brings the window to front.
     func show() {
-        if window == nil { build() }
+        let firstShow = window == nil
+        if firstShow { build() }
         loadName()
         loadLatency()
-        refresh()
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+        refresh()
+        if firstShow { window?.center() }   // after fitWindow() gave it its real size
+    }
+
+    /// Sizes the window for the larger tab page, so switching tabs never
+    /// resizes it. Measured once the labels hold their text: the serial number
+    /// hint and the diagnostics are empty while the window is built.
+    private func fitWindow() {
+        guard let window, let contentView = window.contentView else { return }
+        contentView.layoutSubtreeIfNeeded()
+        let sizes = pages.map(\.fittingSize)
+        let chrome = NSSize(width: contentView.frame.width - tabs.contentRect.width,
+                            height: contentView.frame.height - tabs.contentRect.height)
+        let size = NSSize(width: (sizes.map(\.width).max() ?? 0) + chrome.width,
+                          height: (sizes.map(\.height).max() ?? 0) + chrome.height)
+        if size != contentView.frame.size { window.setContentSize(size) }
     }
 
     /// Updates checkboxes, diagnostics and the loopback button from the driver.
@@ -96,6 +115,7 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
         language.isEnabled = !loopbackRunning
         loopbackButton.isEnabled = !loopbackRunning && status["connected"] as? Bool == true
             && status["streaming"] as? Bool != true
+        fitWindow()
     }
 
     /// Creates the window with two tabs: "Device" (name, inputs, latency,
@@ -167,7 +187,7 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
         loginCheck.state = FileManager.default.fileExists(atPath: Self.agentPath) ? .on : .off
         app.addArrangedSubview(loginCheck)
 
-        let tabs = NSTabView()
+        pages = [stack, app]
         for (label, column) in [(L("Device"), stack), (L("App"), app)] {
             let container = NSView()
             column.translatesAutoresizingMaskIntoConstraints = false
@@ -179,13 +199,7 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
             item.view = container
             tabs.addTabViewItem(item)
         }
-        // Size the tabs for the larger page, so switching tabs never resizes the window.
-        let pages = [stack.fittingSize, app.fittingSize]
-        let content = NSSize(width: pages.map(\.width).max() ?? 0, height: pages.map(\.height).max() ?? 0)
-        tabs.frame = NSRect(origin: .zero, size: content)
-        let chrome = NSSize(width: tabs.frame.width - tabs.contentRect.width,
-                            height: tabs.frame.height - tabs.contentRect.height)
-        tabs.setFrameSize(NSSize(width: content.width + chrome.width, height: content.height + chrome.height))
+        tabs.frame = NSRect(x: 0, y: 0, width: 600, height: 800)   // fitWindow() sizes it on show
 
         let window = NSWindow(contentRect: tabs.frame, styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.title = "hn Audio 8 DJ"
