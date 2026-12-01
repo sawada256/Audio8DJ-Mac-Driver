@@ -18,6 +18,7 @@
 #define A8DJ_DEVICE_NAME_INC_H
 
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 
 #define A8DJ_DEFAULT_NAME "hn Audio 8 DJ"   ///< name without a config line
@@ -32,7 +33,7 @@
  * @param out  Receives the NUL-terminated result.
  * @param size Size of out; the result is also kept below A8DJ_NAME_MAX.
  */
-static void A8DJ_NameCopy(const char *src, size_t n, char *out, size_t size)
+static inline void A8DJ_NameCopy(const char *src, size_t n, char *out, size_t size)
 {
     if (size == 0) return;
     while (n && (*src == ' ' || *src == '\t')) { src++; n--; }
@@ -57,7 +58,7 @@ static void A8DJ_NameCopy(const char *src, size_t n, char *out, size_t size)
  * @param value  Receives the start of the value (right after '=').
  * @return Nonzero for a "key=value" line that is not a comment.
  */
-static int A8DJ_NameSplit(const char *line, const char *end, const char **key, size_t *keyLen,
+static inline int A8DJ_NameSplit(const char *line, const char *end, const char **key, size_t *keyLen,
                           const char **value)
 {
     while (line < end && (*line == ' ' || *line == '\t')) line++;
@@ -80,7 +81,7 @@ static int A8DJ_NameSplit(const char *line, const char *end, const char **key, s
  * @param out    Receives the name; A8DJ_DEFAULT_NAME if no line applies.
  * @param size   Size of out.
  */
-static void A8DJ_ResolveName(const char *text, const char *serial, char *out, size_t size)
+static inline void A8DJ_ResolveName(const char *text, const char *serial, char *out, size_t size)
 {
     char global[A8DJ_NAME_MAX] = "", device[A8DJ_NAME_MAX] = "";
     size_t serialLen = strlen(serial);
@@ -112,7 +113,7 @@ static void A8DJ_ResolveName(const char *text, const char *serial, char *out, si
  * @param n    Length of s.
  * @return 0, or -1 if it does not fit.
  */
-static int A8DJ_NameAppend(char *out, size_t size, size_t *used, const char *s, size_t n)
+static inline int A8DJ_NameAppend(char *out, size_t size, size_t *used, const char *s, size_t n)
 {
     if (*used + n + 2 > size) return -1;
     memcpy(out + *used, s, n);
@@ -134,7 +135,7 @@ static int A8DJ_NameAppend(char *out, size_t size, size_t *used, const char *s, 
  * @param size Size of out.
  * @return 0, or -1 if out is too small.
  */
-static int A8DJ_RenderName(const char *text, const char *key, const char *name, char *out, size_t size)
+static inline int A8DJ_RenderName(const char *text, const char *key, const char *name, char *out, size_t size)
 {
     if (size == 0) return -1;
     char value[A8DJ_NAME_MAX], line[A8DJ_NAME_MAX + 80];

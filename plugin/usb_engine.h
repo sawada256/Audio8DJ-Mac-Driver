@@ -16,6 +16,7 @@
 
 #include <CoreAudio/CoreAudioTypes.h>
 #include <stdint.h>
+#include "device_name_inc.h"
 #include "a8dj_control.h"
 
 #define A8DJ_CHANNELS  8   ///< Interleaved channels per frame in each ring and direction.
@@ -258,6 +259,16 @@ void A8DJ_UsbGetStats(A8DJ_Stats *out);
  * @param cap Capacity of @p buf in bytes.
  */
 void A8DJ_UsbControlHistory(char *buf, size_t cap);
+
+/**
+ * Name of the device from the config file (see device_name_inc.h), for the
+ * serial number of the last ready device. Re-reads the file only after it or
+ * the serial number changed. Called from the HAL presence worker.
+ *
+ * @param out  Receives the name, A8DJ_DEFAULT_NAME without a matching line.
+ * @param size Size of @p out.
+ */
+void A8DJ_UsbDeviceName(char *out, size_t size);
 
 /**
  * Short human-readable engine state ("idle" until something sets one).

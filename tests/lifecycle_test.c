@@ -13,7 +13,7 @@ static uint64_t clockFrames, clockHost, clockSeed;
 static int captures, playbacks;
 static int restartAllowed;
 static int timingChanges;
-static int linkUps, linkDowns, polls, controlChanges, controlSets;
+static int linkUps, linkDowns, polls, controlChanges, controlSets, nameChanges;
 /** No-op work item; dispatch_sync_f() with it waits until gNotifyQueue has drained. */
 static void Flush(void *u) { (void)u; }
 /** Reads a UInt32 global property through the driver's GetPropertyData and asserts it succeeds. */
@@ -42,6 +42,9 @@ static OSStatus Changed(AudioServerPlugInHostRef host, AudioObjectID object,
     } else if (addresses[0].mSelector == kAudioDevicePropertyLatency) {
         assert(count == 4 && addresses[2].mSelector == kAudioDevicePropertySafetyOffset);
         timingChanges++;
+    } else if (addresses[0].mSelector == kAudioObjectPropertyName) {
+        assert(count == 1 && object == kObjectID_Device);
+        nameChanges++;
     } else if (addresses[0].mSelector == kA8DJPropertyControl) {
         assert(count == 1 && object == kObjectID_Device);
         controlChanges++;
@@ -99,6 +102,8 @@ int A8DJ_UsbControlGetRaw(uint8_t raw[A8DJ_CONTROL_BYTES])
 { const uint8_t r[A8DJ_CONTROL_BYTES] = { 2, 2, 3, 0x81, 2, 0 }; memcpy(raw, r, sizeof(r)); return 0; }
 uint16_t A8DJ_UsbFirmwareVersion(void) { return 0x0018; }
 void A8DJ_UsbGetStats(A8DJ_Stats *out) { *out = (A8DJ_Stats){ .streaming = 1, .midi = 1, .resyncsIn = 3, .uframes = 8, .serial = "SN-TEST" }; }
+static const char *fakeName = A8DJ_DEFAULT_NAME;
+void A8DJ_UsbDeviceName(char *out, size_t size) { snprintf(out, size, "%s", fakeName); }
 void A8DJ_UsbControlHistory(char *buf, size_t cap) { snprintf(buf, cap, "-5ms poll+1ms 00 02 03 01 02 00\n"); }
 
 /** Builds a global-scope, main-element address for a selector. */
@@ -480,6 +485,36 @@ int main(void)
     Float64 rateBefore = gSampleRate;
     assert(Audio8DJ_PerformDeviceConfigurationChange(gDriverRef, kObjectID_Device, 1, NULL) == 0);
     assert(gSampleRate == rateBefore);
+    // A renamed device is announced between sessions only, once per change.
+    CFStringRef deviceName = NULL;
+    AudioObjectPropertyAddress nameAddress = Custom(kAudioObjectPropertyName);
+    UInt32 nameSize = 0;
+    assert(Audio8DJ_GetPropertyData(gDriverRef, kObjectID_Device, 0, &nameAddress, 0, NULL,
+                                    sizeof(deviceName), &nameSize, &deviceName) == 0);
+    assert(CFEqual(deviceName, CFSTR(A8DJ_DEFAULT_NAME)));
+    CFRelease(deviceName);
+    fakeName = "A8 Live";
+    gIORunningCount = 1;
+    RefreshPresence();
+    dispatch_sync_f(gNotifyQueue, NULL, Flush);
+    assert(nameChanges == 0);
+    gIORunningCount = 0;
+    RefreshPresence();
+    RefreshPresence();
+    dispatch_sync_f(gNotifyQueue, NULL, Flush);
+    assert(nameChanges == 1);
+    assert(Audio8DJ_GetPropertyData(gDriverRef, kObjectID_Device, 0, &nameAddress, 0, NULL,
+                                    sizeof(deviceName), &nameSize, &deviceName) == 0);
+    assert(CFEqual(deviceName, CFSTR("A8 Live")));
+    CFRelease(deviceName);
+    CFDictionaryRef status = GetDict(kA8DJPropertyStatus);
+    char statusName[64];
+    assert(!strcmp(DictString(status, "name", statusName, sizeof(statusName)), "A8 Live"));
+    CFRelease(status);
+    fakeName = A8DJ_DEFAULT_NAME;
+    RefreshPresence();
+    dispatch_sync_f(gNotifyQueue, NULL, Flush);
+    assert(nameChanges == 2);
     // Idle and present: the device link is kept up and the controls polled.
     int ups = linkUps, downs = linkDowns, pollsBefore = polls;
     RefreshPresence();

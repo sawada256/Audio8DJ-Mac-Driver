@@ -2785,6 +2785,30 @@ static void LoadConfig(void)
     while (gNbufIn * gUframes < 24 && gNbufIn < NBUF_MAX) gNbufIn++;
 }
 
+void A8DJ_UsbDeviceName(char *out, size_t size)
+{
+    static ConfigStamp stamp = { -2, 0, 0, 0, {0, 0} };
+    static char serial[sizeof(gSerial)] = "\x01";   // never a real serial: first call reads
+    static char name[A8DJ_NAME_MAX] = A8DJ_DEFAULT_NAME;
+    char current[sizeof(gSerial)];
+    pthread_mutex_lock(&gSerialMutex);
+    snprintf(current, sizeof(current), "%s", gSerial);
+    pthread_mutex_unlock(&gSerialMutex);
+    ConfigStamp now = CurrentConfigStamp();
+    if (!SameStamp(now, stamp) || strcmp(current, serial) != 0) {
+        stamp = now;
+        snprintf(serial, sizeof(serial), "%s", current);
+        char text[4096] = "";
+        FILE *f = now.which >= 0 ? fopen(kConfigPaths[now.which], "r") : NULL;
+        if (f) {
+            text[fread(text, 1, sizeof(text) - 1, f)] = 0;
+            fclose(f);
+        }
+        A8DJ_ResolveName(text, serial, name, sizeof(name));
+    }
+    snprintf(out, size, "%s", name);
+}
+
 /**
  * Re-read the config if it changed, but only between sessions: the engine's
  * geometry and the offsets CoreAudio was told must never disagree mid-stream.

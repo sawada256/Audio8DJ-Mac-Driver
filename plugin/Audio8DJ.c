@@ -37,7 +37,6 @@
 
 #define kDeviceUID          "hnAudio8DJ:0"          ///< kAudioDevicePropertyDeviceUID; hosts persist it
 #define kDeviceModelUID     "hnAudio8DJ:Model"      ///< kAudioDevicePropertyModelUID
-#define kDeviceName         "hn Audio 8 DJ"         ///< constant device name (see kAudioObjectPropertyName)
 #define kManufacturerName   "Native Instruments"    ///< manufacturer for plug-in and device
 #define kBoxUID             "hnAudio8DJ:Box"        ///< unused: no box is published (empty box list)
 
@@ -180,6 +179,54 @@ static void RequestTimingChange(void *unused)
     gHost->PropertiesChanged(gHost, kObjectID_Device, 4, a);
 }
 
+static pthread_mutex_t gNameMutex = PTHREAD_MUTEX_INITIALIZER;   ///< guards gDeviceName
+static char gDeviceName[A8DJ_NAME_MAX] = A8DJ_DEFAULT_NAME;      ///< kAudioObjectPropertyName of the device
+
+/**
+ * Tells the host that the device name changed. Runs on gNotifyQueue.
+ *
+ * @param unused Unused.
+ */
+static void NotifyName(void *unused)
+{
+    (void)unused;
+    AudioObjectPropertyAddress a = { kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal,
+        kAudioObjectPropertyElementMain };
+    if (gHost) gHost->PropertiesChanged(gHost, kObjectID_Device, 1, &a);
+}
+
+/**
+ * Picks up a renamed device from the config file. Only between sessions:
+ * hosts key their saved device selection off the name, so it must not change
+ * under a running session.
+ */
+static void RefreshName(void)
+{
+    char name[A8DJ_NAME_MAX];
+    A8DJ_UsbDeviceName(name, sizeof(name));
+    pthread_mutex_lock(&gNameMutex);
+    int changed = strcmp(name, gDeviceName) != 0;
+    if (changed) snprintf(gDeviceName, sizeof(gDeviceName), "%s", name);
+    pthread_mutex_unlock(&gNameMutex);
+    if (changed) {
+        os_log(OS_LOG_DEFAULT, "Audio8DJ: device name is now %{public}s", name);
+        if (gNotifyQueue) dispatch_async_f(gNotifyQueue, NULL, NotifyName);
+    }
+}
+
+/**
+ * Copies the device name as a CFString.
+ *
+ * @return New string the caller releases.
+ */
+static CFStringRef CopyDeviceName(void)
+{
+    pthread_mutex_lock(&gNameMutex);
+    CFStringRef name = CFStringCreateWithCString(NULL, gDeviceName, kCFStringEncodingUTF8);
+    pthread_mutex_unlock(&gNameMutex);
+    return name ? name : CFSTR(A8DJ_DEFAULT_NAME);
+}
+
 /**
  * Tells the host that the 'hnCT' control property changed. Runs on gNotifyQueue.
  *
@@ -228,6 +275,7 @@ static void RefreshPresence(void)
         if (gNotifyQueue) dispatch_async_f(gNotifyQueue, NULL, RequestTimingChange);
     }
     uint64_t identity = A8DJ_UsbPollDevice();
+    if (gIORunningCount == 0) RefreshName();
     if (identity == gRegistryID) {
         if (identity) RefreshControl();
         pthread_mutex_unlock(&gIOMutex);
@@ -959,6 +1007,9 @@ static CFDictionaryRef CopyStatusDict(void)
     if (foreign) { CFDictionarySetValue(d, CFSTR("foreignClients"), foreign); CFRelease(foreign); }
     CFStringRef serial = CFStringCreateWithCString(NULL, st.serial, kCFStringEncodingUTF8);
     if (serial) { CFDictionarySetValue(d, CFSTR("serial"), serial); CFRelease(serial); }
+    CFStringRef name = CopyDeviceName();
+    CFDictionarySetValue(d, CFSTR("name"), name);
+    CFRelease(name);
     PutNumber(d, CFSTR("inMarginUs"), st.inMarginUs);
     PutNumber(d, CFSTR("outMarginUs"), st.outMarginUs);
     PutNumber(d, CFSTR("hwLatencyInUs"), st.hwLatencyInUs);
@@ -1057,11 +1108,12 @@ static OSStatus GetDeviceProperty(const AudioObjectPropertyAddress *inAddress, U
     case kAudioObjectPropertyOwner:       RETURN_VALUE(kObjectID_PlugIn, AudioObjectID);
 
     case kAudioObjectPropertyName:
-        // Must be constant. Hosts key their saved device selection off this
+        // Changes only when the user renames the device (RefreshName), never
+        // with live state: hosts key their saved device selection off this
         // string, so folding live status into it made them lose the device and
         // put up a re-selection dialog every time the state changed. Live
         // state goes to /tmp/a8dj-status.txt instead.
-        RETURN_VALUE(CFSTR(kDeviceName), CFStringRef);
+        RETURN_VALUE(CopyDeviceName(), CFStringRef);
     case kAudioObjectPropertyManufacturer:
         RETURN_VALUE(CFSTR(kManufacturerName), CFStringRef);
     case kAudioDevicePropertyDeviceUID:

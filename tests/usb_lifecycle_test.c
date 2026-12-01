@@ -1043,6 +1043,9 @@ static void TestSerialNumber(void)
     A8DJ_Stats st;
     A8DJ_UsbGetStats(&st);
     assert(!strcmp(st.serial, "SN-KT9FS65MTQ"));
+    char name[A8DJ_NAME_MAX];
+    A8DJ_UsbDeviceName(name, sizeof(name));                   // no config file
+    assert(!strcmp(name, A8DJ_DEFAULT_NAME));
     SetSerial("");
     A8DJ_UsbGetStats(&st);
     assert(!strcmp(st.serial, ""));
